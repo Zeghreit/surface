@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Surface — image editor</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 30'%3E%3Cpath d='M2 2h26v18l-8 8H2z' fill='%2314171c' stroke='%23ff5230' stroke-width='2'/%3E%3Crect x='8' y='10' width='14' height='8' fill='%23d9ff3d'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&family=Geist+Mono:wght@400;500&display=swap">
+<link rel="stylesheet" href="surface.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></symbol>
+  <symbol id="i-marquee" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 3"/></symbol>
+  <symbol id="i-brush" viewBox="0 0 24 24"><path d="M20 4c-4 1-8 4-10 8l2 2c4-2 7-6 8-10zM10 12l-5 5c-1 1-1 3 1 3 2 0 3-1 4-2l2-4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M4 15l7-9 9 7-6 7H8zM6 20h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
+  <symbol id="i-bucket" viewBox="0 0 24 24"><path d="M5 11L12 4l7 7-7 7zM5 11l7-7M19 15c0 1.5 1 2.5 2 2.5s2-1 2-2.5-2-4-2-4-2 2.5-2 4z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" transform="translate(-2 1) scale(.95)"/></symbol>
+  <symbol id="i-gradient" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 18l12-12M6 14l8-8M10 18l8-8" stroke="currentColor" stroke-width="1.2" opacity=".55"/></symbol>
+  <symbol id="i-line" viewBox="0 0 24 24"><path d="M5 19L19 5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-rect" viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-ellipse" viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 5h14M12 5v14M8 19h8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/></symbol>
+  <symbol id="i-eyedropper" viewBox="0 0 24 24"><path d="M15 4l5 5-2 2-2-1-7 7-1 3-4 1 1-4 7-7-1-2z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="i-crop" viewBox="0 0 24 24"><path d="M6 3v15h15M3 6h15v15" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 12V5a1.5 1.5 0 013 0v6M11 11V4a1.5 1.5 0 013 0v7M14 11V6a1.5 1.5 0 013 0v6M17 12V9a1.5 1.5 0 013 0v6c0 4-3 6-7 6-3 0-5-2-7-5l-2-3c-.6-1 .5-2.5 2-1.5L8 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><circle cx="10" cy="10" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M14.5 14.5L21 21M10 7v6M7 10h6" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5L3 10l5 5M3 10h10a6 6 0 010 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="M16 5l5 5-5 5M21 10H11a6 6 0 000 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="square"/></symbol>
+  <symbol id="i-panels" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M15 4v16" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10 6c.7-.1 1.3-.1 2 0 6 0 10 6 10 6s-1.2 1.8-3 3.4M6 7.5C3.7 9.2 2 12 2 12s4 6 10 6c1.4 0 2.7-.3 3.8-.8" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16 8V4H4v12h4" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-merge" viewBox="0 0 24 24"><path d="M12 3v8M8 7l4 4 4-4M4 16h16v4H4z" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4L3 8l4 4M3 8h13M17 20l4-4-4-4M21 16H8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M4 12h16" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+</svg>
+
+<div id="app">
+  <header id="topbar">
+    <button id="btnMenu" class="icon-btn" type="button" title="Menu" aria-label="Menu"><svg><use href="#i-menu"/></svg></button>
+    <div class="brand"><b>Surface</b><span id="ver">0.1.0</span></div>
+    <div class="slab" title="Active tool"><i></i><b id="toolSlab">Brush</b></div>
+    <div class="doc-read" id="docRead">Untitled · 1280×800</div>
+    <div class="spacer"></div>
+    <button id="btnUndo" class="icon-btn" type="button" title="Undo (Ctrl+Z)" aria-label="Undo"><svg><use href="#i-undo"/></svg></button>
+    <button id="btnRedo" class="icon-btn" type="button" title="Redo (Ctrl+Y)" aria-label="Redo"><svg><use href="#i-redo"/></svg></button>
+    <button id="btnOpen" class="btn" type="button" title="Open image">Open</button>
+    <button id="btnSave" class="btn signal" type="button" title="Export image">Save</button>
+    <button id="btnPanels" class="icon-btn" type="button" title="Panels" aria-label="Panels"><svg><use href="#i-panels"/></svg></button>
+    <button id="btnHelp" class="icon-btn" type="button" title="Help" aria-label="Help">?</button>
+  </header>
+
+  <div id="menu" class="menu" hidden>
+    <button type="button" data-action="new">New canvas…<span class="k">Ctrl+N</span></button>
+    <button type="button" data-action="open">Open image…<span class="k">Ctrl+O</span></button>
+    <button type="button" data-action="addImage">Add image as layer…<span class="k">Ctrl+Shift+O</span></button>
+    <button type="button" data-action="openProject">Open project…<span class="k">.surface.json</span></button>
+    <div class="sep"></div>
+    <button type="button" data-action="export">Export image…<span class="k">Ctrl+S</span></button>
+    <button type="button" data-action="saveProject">Save project…<span class="k">.surface.json</span></button>
+    <div class="sep"></div>
+    <button type="button" data-action="flatten">Flatten image</button>
+    <button type="button" data-action="deselect">Deselect<span class="k">Ctrl+D</span></button>
+    <div class="sep"></div>
+    <button type="button" data-action="help">Shortcuts &amp; help</button>
+  </div>
+
+  <main id="workspace">
+    <nav id="tools" aria-label="Tools">
+      <button class="tool-btn active" type="button" data-tool="brush" data-group="paint" title="Brush (B)"><svg><use href="#i-brush"/></svg><span class="key">B</span></button>
+      <button class="tool-btn" type="button" data-tool="eraser" data-group="paint" title="Eraser (E)"><svg><use href="#i-eraser"/></svg><span class="key">E</span></button>
+      <button class="tool-btn" type="button" data-tool="bucket" data-group="paint" title="Paint bucket (G)"><svg><use href="#i-bucket"/></svg><span class="key">G</span></button>
+      <button class="tool-btn" type="button" data-tool="gradient" data-group="paint" title="Gradient (D)"><svg><use href="#i-gradient"/></svg><span class="key">D</span></button>
+      <div class="tool-sep"></div>
+      <button class="tool-btn" type="button" data-tool="line" data-group="paint" title="Line (L)"><svg><use href="#i-line"/></svg><span class="key">L</span></button>
+      <button class="tool-btn" type="button" data-tool="rect" data-group="paint" title="Rectangle (U)"><svg><use href="#i-rect"/></svg><span class="key">U</span></button>
+      <button class="tool-btn" type="button" data-tool="ellipse" data-group="paint" title="Ellipse (O)"><svg><use href="#i-ellipse"/></svg><span class="key">O</span></button>
+      <button class="tool-btn" type="button" data-tool="text" data-group="edit" title="Text (T)"><svg><use href="#i-text"/></svg><span class="key">T</span></button>
+      <div class="tool-sep"></div>
+      <button class="tool-btn" type="button" data-tool="move" data-group="select" title="Move (V)"><svg><use href="#i-move"/></svg><span class="key">V</span></button>
+      <button class="tool-btn" type="button" data-tool="marquee" data-group="select" title="Rectangular select (M)"><svg><use href="#i-marquee"/></svg><span class="key">M</span></button>
+      <button class="tool-btn" type="button" data-tool="eyedropper" data-group="select" title="Eyedropper (I)"><svg><use href="#i-eyedropper"/></svg><span class="key">I</span></button>
+      <button class="tool-btn" type="button" data-tool="crop" data-group="transform" title="Crop (C)"><svg><use href="#i-crop"/></svg><span class="key">C</span></button>
+      <div class="tool-sep"></div>
+      <button class="tool-btn" type="button" data-tool="hand" data-group="select" title="Pan (H or Space)"><svg><use href="#i-hand"/></svg><span class="key">H</span></button>
+      <button class="tool-btn" type="button" data-tool="zoom" data-group="select" title="Zoom (Z)"><svg><use href="#i-zoom"/></svg><span class="key">Z</span></button>
+    </nav>
+
+    <section id="center">
+      <div id="options">
+        <div class="opt-group" data-tools="*">
+          <span class="opt-label">Canvas</span>
+          <input type="color" id="canvasColorTop" class="swatch" value="#1b1f25" title="Canvas colour">
+        </div>
+        <div class="opt-sep" data-tools="*"></div>
+        <div class="opt-group" data-tools="brush eraser bucket gradient line rect ellipse text">
+          <span class="opt-label">Color</span>
+          <input type="color" id="fgColor" class="swatch" value="#eef1f4" title="Foreground colour">
+          <input type="color" id="bgColor" class="swatch" value="#ff5230" title="Secondary colour">
+          <button id="swapColors" class="icon-btn small" type="button" title="Swap colours"><svg><use href="#i-swap"/></svg></button>
+        </div>
+        <div class="opt-group" data-tools="brush eraser line rect ellipse">
+          <span class="opt-label">Size</span>
+          <input type="range" id="brushSize" class="slider" min="1" max="200" value="28">
+          <span class="opt-val" id="brushSizeVal">28</span>
+        </div>
+        <div class="opt-group" data-tools="brush eraser bucket gradient line rect ellipse">
+          <span class="opt-label">Opacity</span>
+          <input type="range" id="brushOpacity" class="slider" min="1" max="100" value="100">
+          <span class="opt-val" id="brushOpacityVal">100%</span>
+        </div>
+        <div class="opt-group" data-tools="brush eraser">
+          <span class="opt-label">Hardness</span>
+          <input type="range" id="brushHardness" class="slider" min="0" max="100" value="80">
+          <span class="opt-val" id="brushHardnessVal">80%</span>
+        </div>
+        <div class="opt-group" data-tools="bucket">
+          <span class="opt-label">Tolerance</span>
+          <input type="range" id="bucketTol" class="slider" min="0" max="100" value="24">
+          <span class="opt-val" id="bucketTolVal">24</span>
+        </div>
+        <div class="opt-group" data-tools="rect ellipse">
+          <div class="seg" id="shapeMode">
+            <button type="button" data-shape="fill" class="on">Fill</button>
+            <button type="button" data-shape="stroke">Stroke</button>
+          </div>
+        </div>
+        <div class="opt-group" data-tools="select move">
+          <span class="opt-label" id="selInfo">No selection</span>
+          <button id="btnDeselect" class="btn tiny" type="button">Deselect</button>
+        </div>
+      </div>
+
+      <div id="stage">
+        <div id="doc"><canvas id="view"></canvas><canvas id="preview"></canvas></div>
+        <div id="emptyHint"><em>New canvas</em><span>Pick a canvas colour, draw, or open an image</span></div>
+        <div id="cropBar">
+          <span class="opt-label">Crop</span>
+          <span class="opt-val" id="cropDims">0×0</span>
+          <button id="cropApply" class="btn tiny signal" type="button">Apply crop</button>
+          <button id="cropCancel" class="btn tiny" type="button">Cancel</button>
+        </div>
+        <div id="textBar">
+          <textarea id="textInput" class="ctl" rows="1" placeholder="Type text…"></textarea>
+          <input type="number" id="textSize" class="ctl" value="64" min="6" max="800" title="Font size">
+          <select id="textFont" class="ctl" title="Font">
+            <option value="Archivo, sans-serif">Archivo</option>
+            <option value="'Geist Mono', monospace">Geist Mono</option>
+            <option value="Georgia, serif">Georgia</option>
+            <option value="Arial, sans-serif">Arial</option>
+          </select>
+          <button id="textApply" class="btn tiny signal" type="button">Add text</button>
+          <button id="textCancel" class="btn tiny" type="button">Cancel</button>
+        </div>
+        <div id="toast"></div>
+      </div>
+
+      <div id="statusbar">
+        <span class="stat">Size <b id="statSize">1280×800</b></span>
+        <span class="stat hide-sm">Layer <b id="statLayer">Layer 1</b></span>
+        <span class="stat hide-sm">Pos <b id="statPos">–</b></span>
+        <span class="stat zoom">
+          <button id="zoomOut" class="icon-btn small" type="button" title="Zoom out"><svg><use href="#i-minus"/></svg></button>
+          <span id="zoomLabel">100%</span>
+          <button id="zoomIn" class="icon-btn small" type="button" title="Zoom in"><svg><use href="#i-plus"/></svg></button>
+          <button id="zoomFit" class="btn tiny" type="button" title="Fit canvas to view">Fit</button>
+        </span>
+      </div>
+    </section>
+
+    <aside id="panels">
+      <div class="panel-tabs" role="tablist">
+        <button type="button" role="tab" data-tab="layers" aria-selected="true">Layers</button>
+        <button type="button" role="tab" data-tab="adjust" aria-selected="false">Adjust</button>
+        <button type="button" role="tab" data-tab="banana" aria-selected="false">Banana</button>
+      </div>
+
+      <div class="panel-body active" id="panel-layers">
+        <div class="sec-title">Stack</div>
+        <div class="row">
+          <button id="btnAddLayer" class="icon-btn small" type="button" title="New layer"><svg><use href="#i-plus"/></svg></button>
+          <button id="btnDupLayer" class="icon-btn small" type="button" title="Duplicate layer"><svg><use href="#i-copy"/></svg></button>
+          <button id="btnDelLayer" class="icon-btn small" type="button" title="Delete layer"><svg><use href="#i-trash"/></svg></button>
+          <button id="btnLayerUp" class="icon-btn small" type="button" title="Move layer up"><svg><use href="#i-up"/></svg></button>
+          <button id="btnLayerDown" class="icon-btn small" type="button" title="Move layer down"><svg><use href="#i-down"/></svg></button>
+          <button id="btnMergeDown" class="icon-btn small" type="button" title="Merge down"><svg><use href="#i-merge"/></svg></button>
+        </div>
+        <div id="layerList" class="layer-list"></div>
+
+        <div class="sec-title">Properties</div>
+        <div class="adj-row">
+          <label for="layerOpacity">Opacity</label>
+          <input type="range" id="layerOpacity" class="slider" min="0" max="100" value="100">
+          <span class="val" id="layerOpacityVal">100%</span>
+        </div>
+        <div class="field">
+          <label for="layerBlend">Blend mode</label>
+          <select id="layerBlend" class="ctl">
+            <option value="source-over">Normal</option>
+            <option value="multiply">Multiply</option>
+            <option value="screen">Screen</option>
+            <option value="overlay">Overlay</option>
+            <option value="darken">Darken</option>
+            <option value="lighten">Lighten</option>
+            <option value="color-dodge">Color dodge</option>
+            <option value="color-burn">Color burn</option>
+            <option value="soft-light">Soft light</option>
+            <option value="hard-light">Hard light</option>
+            <option value="difference">Difference</option>
+            <option value="exclusion">Exclusion</option>
+            <option value="hue">Hue</option>
+            <option value="saturation">Saturation</option>
+            <option value="color">Color</option>
+            <option value="luminosity">Luminosity</option>
+          </select>
+        </div>
+
+        <div class="sec-title">Canvas</div>
+        <div class="canvas-color">
+          <div class="line">
+            <input type="color" id="canvasColor" class="swatch" value="#1b1f25" title="Canvas colour">
+            <div class="info"><b>Canvas colour</b><span>Behind every layer</span></div>
+          </div>
+          <div class="swatches" id="canvasSwatches">
+            <button class="pal" type="button" data-color="#1b1f25" style="background:#1b1f25" title="#1b1f25"></button>
+            <button class="pal" type="button" data-color="#0b0d10" style="background:#0b0d10" title="#0b0d10"></button>
+            <button class="pal" type="button" data-color="#eef1f4" style="background:#eef1f4" title="#eef1f4"></button>
+            <button class="pal" type="button" data-color="#8b939c" style="background:#8b939c" title="#8b939c"></button>
+            <button class="pal" type="button" data-color="#ff5230" style="background:#ff5230" title="#ff5230"></button>
+            <button class="pal" type="button" data-color="#d9ff3d" style="background:#d9ff3d" title="#d9ff3d"></button>
+            <button class="pal" type="button" data-color="#46e1ff" style="background:#46e1ff" title="#46e1ff"></button>
+            <button class="pal" type="button" data-color="#b48cff" style="background:#b48cff" title="#b48cff"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-body" id="panel-adjust">
+        <div class="sec-title">Tone</div>
+        <div class="adj-row"><label for="adjBrightness">Brightness</label><input type="range" id="adjBrightness" class="slider" min="0" max="200" value="100"><span class="val" id="adjBrightnessVal">100</span></div>
+        <div class="adj-row"><label for="adjContrast">Contrast</label><input type="range" id="adjContrast" class="slider" min="0" max="200" value="100"><span class="val" id="adjContrastVal">100</span></div>
+        <div class="adj-row"><label for="adjSaturation">Saturation</label><input type="range" id="adjSaturation" class="slider" min="0" max="200" value="100"><span class="val" id="adjSaturationVal">100</span></div>
+        <div class="adj-row"><label for="adjHue">Hue</label><input type="range" id="adjHue" class="slider" min="-180" max="180" value="0"><span class="val" id="adjHueVal">0</span></div>
+        <div class="adj-row"><label for="adjBlur">Blur</label><input type="range" id="adjBlur" class="slider" min="0" max="24" value="0"><span class="val" id="adjBlurVal">0</span></div>
+        <div class="row">
+          <button id="adjReset" class="btn small" type="button">Reset</button>
+          <button id="adjApply" class="btn small signal" type="button">Apply</button>
+        </div>
+        <div class="note">Live preview on the active layer. Apply bakes the tone into pixels.</div>
+
+        <div class="sec-title">Quick</div>
+        <div class="row">
+          <button id="adjInvert" class="btn small" type="button">Invert</button>
+          <button id="adjGray" class="btn small" type="button">Grayscale</button>
+        </div>
+
+        <div class="sec-title">Image</div>
+        <div class="row">
+          <button id="imgFlipH" class="btn small" type="button">Flip H</button>
+          <button id="imgFlipV" class="btn small" type="button">Flip V</button>
+          <button id="imgRot90" class="btn small" type="button">Rotate 90°</button>
+        </div>
+        <div class="note">Flip and rotate act on the whole image; a selection limits tone operations.</div>
+      </div>
+
+      <div class="panel-body" id="panel-banana">
+        <div class="sec-title">Nano Banana</div>
+        <div class="banana-status"><span id="bananaDot" class="dot"></span><span id="bananaStatusText">Checking bridge…</span></div>
+        <div class="field">
+          <label for="bananaPrompt">Prompt</label>
+          <textarea id="bananaPrompt" class="ctl" placeholder="Describe the edit — e.g. “turn it into dusk, add warm neon signs, keep the composition”."></textarea>
+        </div>
+        <label class="check-row" for="bananaAttach">
+          <input type="checkbox" id="bananaAttach" checked>
+          <span>Attach canvas<em>Edits the visible composite as the reference image</em></span>
+        </label>
+        <button id="bananaRun" class="btn signal wide" type="button"><span id="bananaRunText">Edit with Banana</span></button>
+        <div id="bananaMsg"></div>
+        <div class="note">Gemini · Nano Banana. The result lands as a new layer above the active one; Ctrl+Z rolls it back.</div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<div id="modal-new" class="modal" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="newTitle">
+    <h2 id="newTitle">New canvas</h2>
+    <div class="sub">Blank document · layers start empty over the canvas colour</div>
+    <div class="grid2">
+      <div class="field"><label for="newW">Width (px)</label><input id="newW" class="ctl" type="number" min="16" max="8192" value="1280"></div>
+      <div class="field"><label for="newH">Height (px)</label><input id="newH" class="ctl" type="number" min="16" max="8192" value="800"></div>
+    </div>
+    <div class="field"><label for="newColor">Canvas colour</label><input id="newColor" class="swatch" type="color" value="#1b1f25"></div>
+    <div class="dialog-actions">
+      <button id="newCancel" class="btn" type="button">Cancel</button>
+      <button id="newCreate" class="btn signal" type="button">Create</button>
+    </div>
+  </div>
+</div>
+
+<div id="modal-export" class="modal" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="exportTitle">
+    <h2 id="exportTitle">Export image</h2>
+    <div class="sub">Flattens visible layers into one file</div>
+    <div class="field"><label for="exportName">File name</label><input id="exportName" class="ctl" type="text" value="surface"></div>
+    <div class="field"><label>Format</label>
+      <div class="seg" id="exportFormat">
+        <button type="button" data-format="png" class="on">PNG</button>
+        <button type="button" data-format="jpg">JPG</button>
+        <button type="button" data-format="webp">WebP</button>
+      </div>
+    </div>
+    <div class="field" id="qualityField" hidden><label for="exportQuality">Quality · <span id="exportQualityVal">92</span></label><input id="exportQuality" type="range" class="slider" min="10" max="100" value="92"></div>
+    <div class="dialog-actions">
+      <button id="exportCancel" class="btn" type="button">Cancel</button>
+      <button id="exportDo" class="btn signal" type="button">Export</button>
+    </div>
+  </div>
+</div>
+
+<div id="modal-help" class="modal" hidden>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+    <h2 id="helpTitle">Surface — shortcuts</h2>
+    <div class="sub">Kubik plugin · image canvas</div>
+    <div class="help-grid">
+      <div>B / E / G</div><div>Brush / Eraser / Paint bucket</div>
+      <div>D / L / U / O</div><div>Gradient / Line / Rectangle / Ellipse</div>
+      <div>T / I</div><div>Text / Eyedropper</div>
+      <div>V / M</div><div>Move layer or selection / Rectangular select</div>
+      <div>C</div><div>Crop (Enter applies, Esc cancels)</div>
+      <div>H / Z / Space</div><div>Pan / Zoom / temporary pan</div>
+      <div>Ctrl+Z / Ctrl+Y</div><div>Undo / Redo</div>
+      <div>Ctrl+A / Ctrl+D</div><div>Select all / Deselect</div>
+      <div>Ctrl+C / Ctrl+X / Ctrl+V</div><div>Copy / Cut / Paste selection</div>
+      <div>Delete</div><div>Clear selected pixels (or whole layer)</div>
+      <div>[ / ]</div><div>Brush size down / up</div>
+      <div>Wheel</div><div>Zoom around cursor</div>
+      <div>Ctrl+N / Ctrl+O / Ctrl+S</div><div>New canvas / Open image / Export</div>
+      <div>Ctrl+Shift+O</div><div>Add image as a layer</div>
+    </div>
+    <div class="note">Open an image to edit it, or start on a blank coloured canvas. Layer stack, blend modes and opacity live in Layers. The Banana tab edits the visible canvas through Gemini Nano Banana; the result always arrives as a new layer.</div>
+    <div class="dialog-actions"><button id="helpClose" class="btn" type="button">Close</button></div>
+  </div>
+</div>
+
+<input id="fileOpen" type="file" accept="image/*" hidden>
+<input id="fileLayer" type="file" accept="image/*" hidden>
+<input id="fileProject" type="file" accept=".json,application/json" hidden>
+
+<script src="app.js"></script>
+</body>
+</html>
