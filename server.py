@@ -41,8 +41,6 @@ MAX_BODY = 64 * 1024 * 1024
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
-    "/surface.css": ("surface.css", "text/css; charset=utf-8"),
-    "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/tokens-kubik.css": ("tokens-kubik.css", "text/css; charset=utf-8"),
 }
 MIME_EXT = {
@@ -290,14 +288,28 @@ def banana_edit(prompt: str, image_data_url: str | None) -> dict:
 class Handler(BaseHTTPRequestHandler):
     server_version = "Surface/" + VERSION
 
+    def _cors(self) -> None:
+        # A statically hosted Surface (python -m http.server, GitHub Pages) may
+        # point its Banana panel at this local bridge from another origin.
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
     def _json(self, status: int, obj: dict) -> None:
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
+        self._cors()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(raw)
+
+    def do_OPTIONS(self) -> None:
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _file(self, path: Path, ctype: str) -> None:
         try:

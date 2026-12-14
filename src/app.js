@@ -99,7 +99,8 @@ const state = {
   dirty: false,
   pristine: true,
   busy: false,
-  health: null
+  health: null,
+  bridge: ''
 };
 
 let gesture = null;
@@ -131,7 +132,7 @@ function cacheEls() {
     'adjSaturation', 'adjHue', 'adjBlur', 'adjBrightnessVal', 'adjContrastVal',
     'adjSaturationVal', 'adjHueVal', 'adjBlurVal', 'adjReset', 'adjApply', 'adjInvert',
     'adjGray', 'imgFlipH', 'imgFlipV', 'imgRot90', 'bananaDot', 'bananaStatusText',
-    'bananaPrompt', 'bananaAttach', 'bananaRun', 'bananaRunText', 'bananaMsg',
+    'bananaPrompt', 'bananaAttach', 'bananaRun', 'bananaRunText', 'bananaMsg', 'bananaBridge',
     'modal-new', 'newW', 'newH', 'newColor', 'newCancel', 'newCreate',
     'modal-export', 'exportName', 'exportFormat', 'qualityField', 'exportQuality',
     'exportQualityVal', 'exportCancel', 'exportDo', 'modal-help', 'helpClose',
@@ -1807,20 +1808,67 @@ function setBananaUI() {
     els.bananaRun.disabled = true;
   }
 }
+function normalizeBridge(raw) {
+  let s = String(raw || '').trim();
+  if (!s) return '';
+  if (!/^https?:\/\//i.test(s)) s = 'http://' + s;
+  if (!s.endsWith('/')) s += '/';
+  return s;
+}
+function bridgeUrl(path) {
+  return (state.bridge || '') + path;
+}
+async function fetchBananaHealth(base) {
+  const res = await fetch(base + 'api/health', { cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const data = await res.json();
+  if (!data || !data.banana) throw new Error('not a Surface bridge');
+  return data.banana;
+}
 async function checkBanana() {
-  try {
-    const res = await fetch('api/health', { cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const data = await res.json();
-    state.health = data.banana || { ready: false, label: 'Bridge offline' };
-  } catch (err) {
+  state.health = null;
+  setBananaUI();
+  const candidates = [];
+  if (state.bridge) {
+    candidates.push(state.bridge);
+  } else {
+    candidates.push('');
+    const localPage = location.protocol === 'http:' || location.protocol === 'file:';
+    const host = location.hostname;
+    // Static launch (python -m http.server): if the relative API is absent,
+    // try the default local server.py bridge on the same machine.
+    if (localPage && (host === 'localhost' || host === '127.0.0.1' || host === '')) {
+      candidates.push('http://127.0.0.1:8768/');
+    }
+  }
+  let found = null;
+  const errors = [];
+  for (const base of candidates) {
+    try {
+      const h = await fetchBananaHealth(base);
+      found = { base, h };
+      break;
+    } catch (err) {
+      errors.push((base || 'same origin') + ' — ' + (err && err.message ? err.message : String(err)));
+    }
+  }
+  if (found) {
+    state.bridge = found.base;
+    state.health = found.h;
+    if (els.bananaBridge) els.bananaBridge.value = found.base;
+  } else {
     state.health = {
       ready: false, mode: 'none', label: 'Bridge offline',
-      detail: 'Start Surface with `python server.py` to edit images through Gemini Nano Banana.'
+      detail: 'Start `python server.py` (or `run.bat`) for Gemini Nano Banana, or set the Bridge URL above. '
+        + (errors.length ? '[' + errors.join('; ') + ']' : '')
     };
   }
   setBananaUI();
-  if (state.health.detail && !state.health.ready) els.bananaMsg.textContent = state.health.detail;
+  if (state.health.detail && !state.health.ready) {
+    els.bananaMsg.textContent = state.health.detail;
+  } else if (state.health.ready && els.bananaMsg.textContent.startsWith('Start `python server.py`')) {
+    els.bananaMsg.textContent = '';
+  }
 }
 
 function isDocumentBlank() {
@@ -1854,7 +1902,7 @@ async function runBanana() {
       const c = flattenToCanvas(true);
       image = c.toDataURL('image/png');
     }
-    const res = await fetch('api/banana', {
+    const res = await fetch(bridgeUrl('api/banana'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ prompt, image })
@@ -2010,6 +2058,22 @@ function setupEvents() {
   // banana
   els.bananaAttach.addEventListener('change', setBananaUI);
   els.bananaRun.addEventListener('click', runBanana);
+  if (els.bananaBridge) {
+    els.bananaBridge.addEventListener('change', () => {
+      const v = normalizeBridge(els.bananaBridge.value);
+      state.bridge = v;
+      els.bananaBridge.value = v;
+      try {
+        if (v) localStorage.setItem('surface.bridge', v);
+        else localStorage.removeItem('surface.bridge');
+      } catch (err) { /* storage unavailable in file:// */ }
+      els.bananaMsg.textContent = '';
+      checkBanana();
+    });
+    els.bananaBridge.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); els.bananaBridge.blur(); }
+    });
+  }
   els.bananaPrompt.addEventListener('keydown', (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && ev.key === 'Enter') { ev.preventDefault(); runBanana(); }
   });
@@ -2232,6 +2296,16 @@ function boot() {
   els.bucketTol.value = state.bucket.tolerance;
   newDocument(1280, 800, '#1b1f25', null, 'Layer 1', true);
   setTool('brush');
+  try {
+    const q = new URLSearchParams(location.search);
+    const qb = q.get('bridge');
+    if (qb) state.bridge = normalizeBridge(qb);
+    else {
+      const saved = localStorage.getItem('surface.bridge');
+      if (saved) state.bridge = normalizeBridge(saved);
+    }
+    if (els.bananaBridge && state.bridge) els.bananaBridge.value = state.bridge;
+  } catch (err) { /* ignore */ }
   setBananaUI();
   checkBanana();
 

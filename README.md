@@ -8,18 +8,39 @@ UI собран на дизайн-коде Kubik (`design-system/tokens.css`): �
 
 Репозиторий отдельный от Kubik и AssetForge. Позже Surface встраивается в AF HUB.
 
-## Запуск
+## Запуск из репозитория (как Kubik)
+
+`index.html` в корне — самодостаточный один файл (как `kubik/index.html`), поэтому
+репозиторий можно просто раздать статикой:
 
 ```bat
 cd C:\Users\a.bodrov\Projects\surface
-py server.py
+py -m http.server 8000 --bind 127.0.0.1
 ```
 
-Откроется `http://127.0.0.1:8768/`. Опции: `--port 8770`, `--no-browser`,
+или двойным кликом `serve.bat`. Открыть `http://localhost:8000/` — редактор
+работает целиком, без бэкенда. Так же файл кладётся на GitHub Pages / любой
+статический хостинг (открывать `index.html` можно и напрямую с диска).
+
+Исходники лежат в `src/` (`index.template.html`, `surface.css`, `app.js`);
+`index.html` пересобирается командой `py build.py` (аналогично `design-system/_build.py`
+в Kubik). Для правки одной строки можно менять и `index.html`, но канон — `src/` + build.
+
+## Полный запуск с Banana
+
+```bat
+cd C:\Users\a.bodrov\Projects\surface
+run.bat
+```
+
+или `py server.py`; откроется `http://127.0.0.1:8768/`. Опции: `--port 8770`, `--no-browser`,
 `--mock-banana` (детерминированная картинка без сети, для тестов).
 
-Без `server.py` (`python -m http.server`) редактор тоже работает, но промпт-панель
-Banana будет offline, потому что ей нужен `/api/banana`.
+Если редактор открыт со статики (`python -m http.server`, GitHub Pages), Banana-панель
+сама пробует локальный мост `http://127.0.0.1:8768/` (на localhost) или адрес из поля
+**Bridge** в панели Banana / параметра `?bridge=http://127.0.0.1:8768/`. `server.py`
+отдаёт CORS на `/api/*`, так что статическая копия может ходить в локальный мост.
+Совсем без моста Banana будет offline — остальной редактор работает.
 
 ## Что умеет
 
@@ -72,7 +93,8 @@ Surface уже экспортирует API на странице (`window.Surfa
   `addLayerFromImage(img, name, mode)` и `addImageLayerFile(file)`;
 - `setCanvasColor(color, commit)`, `flattenToCanvas()`, `fitView()`,
   `renderAll/renderNow`, `undo/redo`, `applyCrop`, `applyText`, `runBanana`;
-- `?image=<url>&name=<name>` — открыть картинку сразу при загрузке (same-origin / CORS).
+- `?image=<url>&name=<name>` — открыть картинку сразу при загрузке (same-origin / CORS);
+- `?bridge=<url>` — адрес моста Banana (или поле Bridge в панели / localStorage).
 
 Контракт будущего хоста: iframe `surface/index.html?image=...` (или свой статик-роут
 `/surface/`), внутри — те же относительные `api/health` и `api/banana`; хост может
@@ -94,7 +116,9 @@ generate, мобильная шапка, отсутствие console errors. С
 
 ## Файлы
 
-- `index.html`, `surface.css`, `app.js` — редактор (без сборщика);
+- `index.html` — самодостаточный редактор (генерится `build.py`);
+- `src/index.template.html`, `src/surface.css`, `src/app.js` — исходники редактора;
+- `build.py`, `serve.bat`, `run.bat` — сборка и запуск;
 - `server.py`, `banana_worker.py` — локальный сервер и мост Gemini;
 - `tokens-kubik.css` — копия токенов Kubik (`design-system/tokens.css`) для сверки;
 - `tests/` — CDP smoke-тест.
