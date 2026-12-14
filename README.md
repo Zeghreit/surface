@@ -8,6 +8,9 @@ UI собран на дизайн-коде Kubik (`design-system/tokens.css`): �
 
 Репозиторий отдельный от Kubik и AssetForge. Позже Surface встраивается в AF HUB.
 
+**[Открыть →](https://zeghreit.github.io/surface/)** — статическая версия как Kubik
+(редактор работает целиком; Banana на Pages offline, для неё нужен локальный `server.py`).
+
 ## Запуск из репозитория (как Kubik)
 
 `index.html` в корне — самодостаточный один файл (как `kubik/index.html`), поэтому
