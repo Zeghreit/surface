@@ -486,6 +486,49 @@ async function addImageLayerFile(file) {
   toast(`Added layer · ${file.name}`);
 }
 
+function addPastedImageLayer(img) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return null;
+  const layer = makeLayer(`Pasted · ${iw}×${ih}`);
+  const ctx = ctxOf(layer);
+  const scale = Math.min(1, state.w / iw, state.h / ih);
+  const dw = iw * scale;
+  const dh = ih * scale;
+  const dx = (state.w - dw) / 2;
+  const dy = (state.h - dh) / 2;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(img, dx, dy, dw, dh);
+  const at = state.active + 1;
+  state.layers.splice(at, 0, layer);
+  state.active = at;
+  state.pristine = false;
+  updateEmptyHint();
+  renderAll(); renderNow();
+  commitHistory();
+  toast(`Pasted image as a new layer · ${iw}×${ih}`);
+  return layer;
+}
+
+async function pasteImageFiles(files) {
+  let added = 0;
+  for (const file of files) {
+    const url = URL.createObjectURL(file);
+    let img;
+    try {
+      img = await loadImage(url);
+    } catch (err) {
+      URL.revokeObjectURL(url);
+      toast('Could not paste that image');
+      continue;
+    }
+    URL.revokeObjectURL(url);
+    if (addPastedImageLayer(img)) added++;
+  }
+  return added;
+}
+
 async function openImageFromSrc(src, name = 'Image') {
   const img = await loadImage(src);
   newDocument(img.naturalWidth, img.naturalHeight, state.bgColor || '#1b1f25', img, name, false);
@@ -2218,7 +2261,6 @@ function onKeyDown(ev) {
     if (k === 'd') { ev.preventDefault(); deselect(); return; }
     if (k === 'c') { ev.preventDefault(); copySelection(); return; }
     if (k === 'x') { ev.preventDefault(); cutSelection(); return; }
-    if (k === 'v') { ev.preventDefault(); pasteClipboard(); return; }
     if (k === 'n') { ev.preventDefault(); openNewDialog(); return; }
     if (k === 'o') { ev.preventDefault(); if (ev.shiftKey) els.fileLayer.click(); else els.fileOpen.click(); return; }
     if (k === 's') { ev.preventDefault(); openExportDialog(); return; }
@@ -2269,17 +2311,31 @@ function onKeyUp(ev) {
 function onPaste(ev) {
   const tag = (ev.target && ev.target.tagName) || '';
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-  const items = ev.clipboardData && ev.clipboardData.items;
-  if (!items) return;
-  for (const item of items) {
-    if (item.type && item.type.startsWith('image/')) {
-      const file = item.getAsFile();
-      if (file) {
-        ev.preventDefault();
-        openImageFile(file);
-      }
-      return;
+  const dt = ev.clipboardData;
+  if (!dt) return;
+  const files = [];
+  if (dt.files && dt.files.length) {
+    for (const f of dt.files) {
+      if (f && f.type && f.type.startsWith('image/')) files.push(f);
     }
+  }
+  if (!files.length && dt.items && dt.items.length) {
+    for (const item of dt.items) {
+      if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
+        const f = item.getAsFile();
+        if (f) files.push(f);
+      }
+    }
+  }
+  if (files.length) {
+    ev.preventDefault();
+    pasteImageFiles(files);
+    return;
+  }
+  // No OS image in the clipboard: paste an in-app copied selection, if any.
+  if (clipboard) {
+    ev.preventDefault();
+    pasteClipboard();
   }
 }
 
@@ -2327,6 +2383,8 @@ function boot() {
     openImageFromSrc,
     addImageLayerFile,
     addLayerFromImage,
+    addPastedImageLayer,
+    pasteImageFiles,
     setCanvasColor,
     flattenToCanvas,
     undo,

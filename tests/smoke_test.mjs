@@ -309,6 +309,32 @@ async function main() {
     await waitFor('Surface.state.w === 1280 && Surface.state.layers.length >= 2', 8000);
     check('open project: restores document', await st('Surface.state.w === 1280 && Surface.state.layers.length >= 2'));
 
+    // 15b. paste image from OS clipboard -> new layer (natural size, centered)
+    const pastePng = pngBytes(200, 120, [220, 60, 180]).toString('base64');
+    const layersBeforePaste = await st('Surface.state.layers.length');
+    await ev(`(() => {
+      const bin = atob(${JSON.stringify(pastePng)});
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const file = new File([bytes], 'clip.png', { type: 'image/png' });
+      const dt = new DataTransfer(); dt.items.add(file);
+      const paste = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+      window.dispatchEvent(paste);
+    })()`);
+    await waitFor(`Surface.state.layers.length === ${layersBeforePaste + 1}`, 8000);
+    await sleep(200);
+    check('paste image: adds a new active layer', await st(`Surface.state.layers.length === ${layersBeforePaste + 1} && Surface.state.layers[Surface.state.active].name.startsWith('Pasted · 200×120')`), await st('Surface.state.layers[Surface.state.active].name'));
+    check('paste image: centered at natural size', pixelEq(await pixel(640, 400), [220, 60, 180]) && await st("Surface.state.layers[Surface.state.active].canvas.getContext('2d').getImageData(540, 340, 1, 1).data[3] > 0 && Surface.state.layers[Surface.state.active].canvas.getContext('2d').getImageData(10, 10, 1, 1).data[3] === 0"), String(await pixel(640, 400)));
+    await clickSel('#btnUndo');
+    await sleep(200);
+    check('paste image: undo removes pasted layer', await st(`Surface.state.layers.length === ${layersBeforePaste}`));
+    const idxBeforeInternalPaste = await st('Surface.state.history.index');
+    await ev("(() => { Surface.state.selection = { x: 0, y: 0, w: 64, h: 64 }; Surface.copySelection(); const paste = new ClipboardEvent('paste', { clipboardData: new DataTransfer(), bubbles: true, cancelable: true }); window.dispatchEvent(paste); })()");
+    await waitFor(`Surface.state.history.index > ${idxBeforeInternalPaste}`, 4000);
+    check('paste fallback: internal selection still pastes when OS clipboard has no image', await st(`Surface.state.history.index > ${idxBeforeInternalPaste}`));
+    await clickSel('#btnUndo');
+    await sleep(150);
+
     // 16. new canvas dialog + Banana generate on blank
     await clickSel('#btnMenu');
     await clickSel("#menu [data-action='new']");
