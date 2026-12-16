@@ -279,9 +279,35 @@ async function main() {
     check('split UI: prompts include legend/target and no-marker instruction', planText.includes('LEGEND') && planText.includes('#39ff14 = head') && planText.includes('TARGET PART TO EXTRACT') && planText.toLowerCase().includes('do not draw'), planText.slice(0, 120));
     check('split UI: Generate button enabled after plan', await st("!document.getElementById('splitGenerate').disabled"));
     await screenshot(cdp, path.join(ROOT, 'artifacts', 'surface_split_dialog.png'));
+    // Simulate one part failing so the per-part Retry button is exercised.
+    await ev(`(() => {
+      window.__origFetch = window.fetch;
+      window.__failTorsoOnce = true;
+      window.fetch = async function (...args) {
+        const url = String(args[0]);
+        const opts = args[1];
+        if (url.includes('api/split_by_masks') && opts && typeof opts.body === 'string') {
+          let body = null;
+          try { body = JSON.parse(opts.body); } catch (err) { body = null; }
+          if (body && Array.isArray(body.part_ids) && body.part_ids.includes('g2') && window.__failTorsoOnce) {
+            window.__failTorsoOnce = false;
+            return new Response(JSON.stringify({ ok: false, error: 'simulated part failure' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
+          }
+        }
+        return window.__origFetch.apply(this, args);
+      };
+      return true;
+    })()`);
     await clickSel('#splitGenerate');
-    await waitFor("document.getElementById('splitMsg').textContent.includes('Generated') && document.querySelectorAll('#splitPlan .split-part .thumb img').length === 2", 20000);
+    await waitFor("document.querySelectorAll('#splitPlan .split-part .thumb img').length === 1 && Boolean(document.querySelector('#splitPlan .split-part.error .split-retry')) && document.getElementById('splitMsg').textContent.includes('failed')", 20000);
+    await sleep(150);
+    check('split UI: failed part gets its own Retry button, first part kept', await st("document.querySelectorAll('#splitPlan .split-part .thumb img').length === 1 && document.querySelectorAll('#splitPlan .split-part .split-retry').length === 1 && document.querySelector('#splitPlan .split-part.error').textContent.includes('simulated part failure') && document.getElementById('splitGenerate').textContent === 'Retry failed parts'"));
+    check('split UI: part Retry button is enabled after the run', await st("!document.querySelector('#splitPlan .split-part .split-retry').disabled"));
+    await screenshot(cdp, path.join(ROOT, 'artifacts', 'surface_split_retry.png'));
+    await clickSel('#splitPlan .split-part .split-retry');
+    await waitFor("document.querySelectorAll('#splitPlan .split-part .thumb img').length === 2 && document.getElementById('splitMsg').textContent.includes('Generated') && document.querySelectorAll('#splitPlan .split-part .split-retry').length === 0", 20000);
     await sleep(200);
+    await ev("(() => { if (window.__origFetch) { window.fetch = window.__origFetch; window.__origFetch = null; } return true; })()");
     check('split UI: mock generation produced two files', fs.existsSync(path.join(outDir, `${stem}_head_01.png`)) && fs.existsSync(path.join(outDir, `${stem}_torso_01.png`)), fs.readdirSync(outDir).join(','));
     const genPix = await st("(() => { const c = Surface.flattenToCanvas(true); const d = c.getContext('2d').getImageData(130, 110, 1, 1).data; return [d[0],d[1],d[2]]; })()");
     check('split UI: canvas/export unchanged after split', pixelEq(genPix, [40, 50, 70]), String(genPix));

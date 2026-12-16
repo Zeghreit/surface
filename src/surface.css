@@ -316,6 +316,7 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
 .split-part.generating { border-left: 3px solid var(--accent-mode); }
 .split-part.done { border-left: 3px solid #d9ff3d; }
 .split-part.error { border-left: 3px solid var(--danger); }
+.split-part .split-retry { flex: none; align-self: center; }
 .split-part .chip { width: 16px; height: 16px; flex: none; border: 1px solid #fff; margin-top: 2px; }
 .split-part .info { flex: 1; min-width: 0; }
 .split-part .name { font-size: 12px; font-weight: 650; }

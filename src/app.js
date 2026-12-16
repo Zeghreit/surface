@@ -2755,6 +2755,22 @@ function renderSplitPlan(data) {
     details.append(summary, pre);
     info.append(name, meta, details);
     item.append(chip, info);
+    const failed = p._status === 'error' || (!!p._error && !(p.images && p.images.length));
+    if (failed) {
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'btn tiny signal split-retry';
+      retry.dataset.partId = p.id;
+      retry.textContent = 'Retry';
+      retry.title = 'Retry this part only';
+      retry.disabled = splitBusy;
+      retry.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        retrySplitPart(p.id);
+      });
+      item.appendChild(retry);
+    }
     if (p.images_data && p.images_data.length) {
       const thumb = document.createElement('div');
       thumb.className = 'thumb';
@@ -2832,12 +2848,10 @@ async function requestSplitPlan() {
   }
 }
 
-async function generateSplitParts() {
+async function runSplitParts(pending) {
   if (splitBusy) return;
   const data = splitPlanData;
   if (!data || !data.ok) { toast('Plan is not ready'); return; }
-  if (!getMarks()) { toast('Place at least one mark first'); return; }
-  const pending = data.parts.filter((p) => !(p.images && p.images.length));
   if (!pending.length) { toast('All parts are already generated'); return; }
   splitBusy = true;
   splitCancelRequested = false;
@@ -2848,15 +2862,17 @@ async function generateSplitParts() {
   els.splitGenerate.classList.add('busy');
   splitGenerateLabel('Generating…');
   let doneCount = data.parts.filter((p) => p.images && p.images.length).length;
+  const totalParts = data.parts.length;
   try {
     for (let i = 0; i < pending.length; i++) {
       if (splitCancelRequested) break;
       const part = pending[i];
+      const overall = data.parts.indexOf(part) + 1;
       part._status = 'generating';
       part._error = '';
       renderSplitPlan(data);
       const started = Date.now();
-      const baseMsg = `Generating part ${i + 1}/${pending.length}: ${part.label} — Gemini may take 1–4 min per part; results appear as they finish`;
+      const baseMsg = `Generating part ${overall}/${totalParts}: ${part.label} — Gemini may take 1–4 min per part; results appear as they finish`;
       const tick = () => {
         const sec = Math.floor((Date.now() - started) / 1000);
         els.splitMsg.textContent = `${baseMsg} · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
@@ -2927,7 +2943,31 @@ async function generateSplitParts() {
       els.splitGenerate.disabled = !(data.ok);
       splitGenerateLabel(doneCount ? 'Retry failed parts' : 'Generate parts');
     }
+    if (!els['modal-split'].hidden) renderSplitPlan(data);
   }
+}
+
+async function generateSplitParts() {
+  if (splitBusy) return;
+  const data = splitPlanData;
+  if (!data || !data.ok) { toast('Plan is not ready'); return; }
+  if (!getMarks()) { toast('Place at least one mark first'); return; }
+  const pending = data.parts.filter((p) => !(p.images && p.images.length));
+  await runSplitParts(pending);
+}
+
+async function retrySplitPart(partId) {
+  if (splitBusy) return;
+  const data = splitPlanData;
+  if (!data || !data.ok) { toast('Plan is not ready'); return; }
+  if (!getMarks()) { toast('Place at least one mark first'); return; }
+  const part = data.parts.find((p) => p.id === partId);
+  if (!part) return;
+  if (part.images && part.images.length) { toast('This part is already generated'); return; }
+  part._status = 'pending';
+  part._error = '';
+  renderSplitPlan(data);
+  await runSplitParts([part]);
 }
 
 /* ------------------------------------------------------------- UI helpers --- */
