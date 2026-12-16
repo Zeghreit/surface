@@ -213,9 +213,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create_desktop_short
   сливаются), для каждой группы собирает детерминированный промпт с легендой
   «цвет = часть label», целевой частью и требованием изолировать только её,
   сохранить стиль/материалы/пропорции/освещение и не рисовать маркеры;
-- как reference отправляет **overlay**: исходный концепт + цветные метки
-  (целевая группа крупнее, с бычьим глазом) + легенда цветов; overlay не
-  сохраняется на диск;
+- как reference отправляет **один общий overlay**: исходный концепт + цветные
+  метки всех групп (одинаково заметные) + легенда цветов; overlay не сохраняется
+  на диск и прикрепляется к Gemini **один раз** в начале нового чата;
+- директива работает в одном новом чате: первый запрос — полная инструкция на
+  первую часть (легенда + цель + запрет рисовать маркеры); после проверки
+  сгенерированной картинки каждая следующая часть отправляется короткой
+  follow-up директивой в тот же чат **без повторной загрузки картинки**
+  (`follow_up=true`); если часть не сгенерировалась, следующая часть снова
+  начинает новый чат с overlay; персональный Retry части тоже начинает новый чат;
 - вызывает существующий мост Surface Banana (`server.banana_edit`), поэтому
   ключи/режим те же: `SURFACE_BANANA=auto|assetforge|gemini-api|mock`;
 - пишет PNG по частям: `<image_stem>_<slug(label)>_01.<ext>` (по умолчанию
@@ -234,6 +240,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create_desktop_short
   `SURFACE_SPLIT_PART_TIMEOUT_S` или **240 с**; `banana_worker` получает
   `timeout_ms` и не ждёт 30 минут, как раньше); по истечении часть получает
   `error` с понятной причиной, а не висит молча;
+- `cancel_event` (threading.Event) и `proc_hook` — кооперативная отмена:
+  сервер регистрирует процесс текущего `banana_worker`, по
+  `POST /api/split_cancel {task_id}` выставляет event и убивает worker
+  (`taskkill /F /T` на Windows), цикл помечает часть `Cancelled` и **не
+  отправляет следующие части**; UI Cancel и закрытие диалога вызывают этот
+  роут;
 - `cost`: для `dry_run`/mock — `known=true, credits=0`; для реального Gemini —
   `known=false, credits=null` с пояснением (подписка/ключ, цена зависит от моста).
 
@@ -250,6 +262,10 @@ result = split_by_masks(
     dry_run=False, force=False,
     part_ids=None,              # None = все части; [id, ...] = только выбранные
     timeout_s=None,             # None -> env SURFACE_SPLIT_PART_TIMEOUT_S или 240
+    follow_up=None,             # None = авто (новый чат на первой, follow-up на следующих);
+                                # False = новый чат + overlay, True = текстовая follow-up директива
+    cancel_event=None,          # threading.Event для рабочей отмены
+    proc_hook=None,             # server передаёт сюда Popen воркера для kill
 )
 ```
 
@@ -295,10 +311,12 @@ HTTP (`server.py`):
 
 `POST /api/split_by_masks` принимает `{ image, marks, imageName?, out_dir?,
 style_prompt?, extra_prompt?, model?, options?, dry_run?, force?, want_data?,
-part_ids?, timeout_s? }`.
+part_ids?, timeout_s?, task_id?, follow_up? }`.
 `image` может быть путём к файлу или data URL (UI передаёт композит без
 маркеров); для data URL без `out_dir` результаты по умолчанию идут в
 `out/split/<stem>/` внутри Surface. `out_dir` относительно корня Surface.
+`POST /api/split_cancel { task_id }` прерывает активную генерацию: выставляет
+cancel-event и убивает текущий worker-процесс; ответ `{ok, cancelled, task_id}`.
 
 В интерфейсе Surface кнопка **Split by masks…** (в панели Marks и в опциях
 инструмента) сначала делает `dry_run` и показывает план: легенду, цвет/метки,
@@ -306,11 +324,15 @@ bbox, планируемые пути и промпт каждой части; �
 отдельной кнопкой **Generate parts** (подтверждение). Дальше части идут
 **последовательно по одной**: в плане виден статус (pending / generating / done /
 error), внизу — таймер текущей части (`Generating part 2/5: … 0:42`), готовые
-превью появляются сразу после каждой части. Сбой или таймаут одной части
+превью появляются сразу после каждой части. Первая часть открывает новый чат
+Gemini и прикрепляет общий overlay; следующие идут follow-up директивами в том
+же чате без повторной отправки картинки. Сбой или таймаут одной части
 помечает только её: рядом с такой частью появляется своя кнопка **Retry**
 (ретраит именно эту часть), а общая `Retry failed parts` дозапускает все
 недостающие, не перегенерируя готовые; **Cancel** прерывает ожидание и
-останавливает очередь.
+останавливает очередь на сервере — `POST /api/split_cancel` с `task_id` убивает
+worker, поэтому после отмены не уходит ни одна следующая часть; закрытие
+диалога во время генерации тоже отменяет задачу.
 Раньше все части шли одним длинным запросом и при сбое третьей уже готовые
 результаты не показывались до конца — теперь этого нет. Платные вызовы в тестах
 не выполняются — только mock.
@@ -336,7 +358,7 @@ Surface уже экспортирует API на странице (`window.Surfa
 
 Контракт будущего хоста: iframe `surface/index.html?image=...` (или свой статик-роут
 `/surface/`), внутри — те же относительные `api/health`, `api/banana`,
-`api/marks/save`, `api/marks/load`, `api/split_by_masks`; хост может проксировать
+`api/marks/save`, `api/marks/load`, `api/split_by_masks`, `api/split_cancel`; хост может проксировать
 их на свой бэкенд (для split_by_masks есть самостоятельная Python-функция/CLI).
 Редактор не хранит серверных зависимостей, кроме этих JSON-роутов; marks
 сохраняются хостом через `getMarks()`/sidecar или экспорт проекта.
@@ -361,8 +383,11 @@ generate, мобильная шапка, отсутствие console errors. С
 и API: палитру/группы, нормализацию координат, переименование, перетаскивание,
 ПКМ/Delete, Undo/Redo, Show/Hide, лупу, события/отписку, `setMarks/clearMarks`,
 экспортный чекбокс sidecar, dry-run плана Split by masks и mock-генерацию через
-`/api/split_by_masks`, sidecar HTTP-роуты, сценарий edited-image; скриншоты —
-`artifacts/surface_marks.png`, `artifacts/surface_split_dialog.png`.
+`/api/split_by_masks` с последовательными follow-up директивами (`follow_up` и
+`task_id`), персональный Retry упавшей части, отмену через `/api/split_cancel`,
+sidecar HTTP-роуты, сценарий edited-image; скриншоты —
+`artifacts/surface_marks.png`, `artifacts/surface_split_dialog.png`,
+`artifacts/surface_split_retry.png`.
 
 `paste_test.mjs` проверяет вставку из буфера: файл с пустым MIME, HTML-only
 `<img src="data:...">`, кнопку `Paste image from clipboard` через
@@ -371,8 +396,10 @@ generate, мобильная шапка, отсутствие console errors. С
 
 `split_masks_check.py` проверяет Python-функцию и CLI без браузера: канонизацию,
 группировку по цвету, кириллический slug, sidecar, `dry_run` без файлов, mock-
-генерацию, имена `_01`/`_02`, `force`, частичный отказ, пустые marks, промпт и
-overlay.
+генерацию, multi-turn директивы (новый чат + один overlay, затем follow-up без
+картинки), `follow_up`/`part_ids`/`timeout_s`, имена `_01`/`_02`, `force`,
+частичный отказ, пустые marks, промпт/overlay, отмену по cancel-event и
+убийство worker-процесса через `/api/split_cancel`-ядро.
 
 ## Файлы
 
@@ -407,8 +434,9 @@ overlay.
   даёт `<stem>.marks.json` скачиванием.
 - `split_by_masks` — это генерация через Gemini/Banana: она может тратить
   кредиты/квоту и по качеству зависит от модели; реальные вызовы в этой сессии
-  не проверялись (проверен mock-мост и структура/промпты). `dry_run` не пишет
-  файлов; при отказе одной части остальные сохраняются, но общий `ok=false`.
+  не проверялись (проверены mock-мост, структура/промпты, multi-turn флаги и
+  отмена через убийство тестового worker-процесса). `dry_run` не пишет файлов;
+  при отказе одной части остальные сохраняются, но общий `ok=false`.
 - Маркеры привязаны к нормализованным координатам текущего документа; при
   открытии другой картинки они сбрасываются. Большие изображения в пределах
   текущего лимита сервера `MAX_BODY` (~64 МБ) передаются в data URL.

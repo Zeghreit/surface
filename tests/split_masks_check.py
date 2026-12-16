@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +21,7 @@ from PIL import Image, ImageDraw  # noqa: E402
 
 import split_by_masks  # noqa: E402
 import surface_marks  # noqa: E402
+import server as surface_server  # noqa: E402
 
 PASS = 0
 FAIL: list[str] = []
@@ -96,8 +98,10 @@ def main() -> int:
         targets = [Path(p["target"]).name for p in dry["parts"]]
         check("dry_run: deterministic target names",
               targets == ["concept_head_01.png", "concept_pavel_01.png", "concept_ff4dd8_01.png"], str(targets))
-        check("dry_run: parts have prompt, empty images, pixel bbox",
-              all(p["prompt"].startswith("You are preparing") and p["images"] == [] and len(p["bbox"]) == 4 for p in dry["parts"]))
+        check("dry_run: first prompt is the initial one, later prompts are next-part directives",
+              dry["parts"][0]["prompt"].startswith("You are preparing") and
+              all(p["prompt"].startswith("Continue in the same chat") for p in dry["parts"][1:]) and
+              all(p["images"] == [] and len(p["bbox"]) == 4 for p in dry["parts"]))
         p0 = dry["parts"][0]
         check("prompt: legend, target and no-marker instruction",
               "LEGEND (color = part label):" in p0["prompt"] and "- #39ff14 = head" in p0["prompt"] and
@@ -129,6 +133,33 @@ def main() -> int:
         check("generate: metadata has points/bbox/images/target",
               all(p["points"] and p["bbox"] and p["target"] == p["images"][0] for p in gen["parts"]))
 
+        # multi-turn directives: one fresh chat + reference upload, then text-only next-part prompts
+        calls = []
+        orig_spy = split_by_masks._generate_with_bridge
+        def bridge_spy(prompt, overlay, timeout_s=None, **kwargs):
+            calls.append({"prompt": prompt, "has_overlay": overlay is not None,
+                          "new_chat": kwargs.get("new_chat"), "attach": kwargs.get("attach")})
+            return orig_spy(prompt, overlay, timeout_s, **kwargs)
+        split_by_masks._generate_with_bridge = bridge_spy
+        try:
+            mt = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "multi")
+        finally:
+            split_by_masks._generate_with_bridge = orig_spy
+        check("multi-turn: first part opens a fresh chat and uploads the reference once",
+              mt["ok"] and len(calls) == 3 and calls[0]["new_chat"] is True and calls[0]["attach"] is True and
+              calls[0]["has_overlay"] is True and calls[0]["prompt"].startswith("You are preparing"), str(calls))
+        check("multi-turn: next parts continue in the same chat with no image and next-part directive",
+              all(c["new_chat"] is False and c["attach"] is False and c["has_overlay"] is False and
+                  c["prompt"].startswith("Continue in the same chat") and "NEXT PART TO EXTRACT" in c["prompt"]
+                  for c in calls[1:]), str([(c["new_chat"], c["attach"], c["prompt"][:40]) for c in calls[1:]]))
+        follow_dry = split_by_masks.split_by_masks(image, marks=marks_path, dry_run=True, part_ids=["g2"], follow_up=True)
+        fresh_dry = split_by_masks.split_by_masks(image, marks=marks_path, dry_run=True, part_ids=["g2"], follow_up=False)
+        check("follow_up flag: True builds a text-only next-part directive, False builds a fresh-chat prompt",
+              follow_dry["parts"][0]["prompt"].startswith("Continue in the same chat") and
+              "NEXT PART TO EXTRACT: #00e5ff = Павел" in follow_dry["parts"][0]["prompt"] and
+              fresh_dry["parts"][0]["prompt"].startswith("You are preparing") and
+              "TARGET PART TO EXTRACT: #00e5ff = Павел" in fresh_dry["parts"][0]["prompt"])
+
         # collision handling (no overwrite without force)
         hashes = {f.name: sha(f) for f in files}
         again = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=out, dry_run=True)
@@ -153,10 +184,10 @@ def main() -> int:
 
         # partial failure keeps successful parts
         orig = split_by_masks._generate_with_bridge
-        def flaky(prompt, overlay, timeout_s=None):
-            if "TARGET PART TO EXTRACT: #00e5ff" in prompt:
+        def flaky(prompt, overlay, timeout_s=None, **kwargs):
+            if "TARGET PART TO EXTRACT: #00e5ff" in prompt or "NEXT PART TO EXTRACT: #00e5ff" in prompt:
                 raise RuntimeError("simulated generator failure")
-            return orig(prompt, overlay, timeout_s)
+            return orig(prompt, overlay, timeout_s, **kwargs)
         split_by_masks._generate_with_bridge = flaky
         try:
             partial = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "partial")
@@ -192,9 +223,9 @@ def main() -> int:
 
         captured = {}
         orig_timeout = split_by_masks._generate_with_bridge
-        def capture_timeout(prompt, overlay, timeout_s=None):
+        def capture_timeout(prompt, overlay, timeout_s=None, **kwargs):
             captured["timeout_s"] = timeout_s
-            return orig_timeout(prompt, overlay, timeout_s)
+            return orig_timeout(prompt, overlay, timeout_s, **kwargs)
         split_by_masks._generate_with_bridge = capture_timeout
         try:
             timed = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "timed",
@@ -204,6 +235,45 @@ def main() -> int:
         check("timeout: per-part timeout is forwarded to the bridge",
               timed["ok"] and captured.get("timeout_s") == 77.0 and timed.get("part_timeout_s") == 77.0,
               str(captured))
+
+        # working cancellation: event stops the loop before any next part
+        cancel_dir = tmp / "cancel_parts"
+        pre = threading.Event(); pre.set()
+        pre_cancel = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=cancel_dir, cancel_event=pre)
+        check("cancel: pre-set event stops before the first part",
+              pre_cancel["cancelled"] is True and pre_cancel["ok"] is False and pre_cancel["parts"] == [] and
+              not cancel_dir.exists())
+        ev = threading.Event()
+        cancelled_calls = []
+        orig_cancel = split_by_masks._generate_with_bridge
+        def cancel_first(prompt, overlay, timeout_s=None, **kwargs):
+            cancelled_calls.append(1)
+            ev.set()
+            raise RuntimeError("Generation cancelled")
+        split_by_masks._generate_with_bridge = cancel_first
+        try:
+            mid_cancel = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=cancel_dir, cancel_event=ev)
+        finally:
+            split_by_masks._generate_with_bridge = orig_cancel
+        check("cancel: mid-run cancellation stops after the killed part, no next prompts",
+              mid_cancel["cancelled"] is True and mid_cancel["ok"] is False and len(cancelled_calls) == 1 and
+              len(mid_cancel["parts"]) == 1 and mid_cancel["parts"][0].get("error") == "Cancelled" and
+              not any(cancel_dir.glob("*.png")), json.dumps({k: mid_cancel.get(k) for k in ("cancelled", "ok", "errors")}))
+        proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        entry = surface_server._split_cancel_register("test-cancel-task")
+        with surface_server.SPLIT_CANCELS_LOCK:
+            entry["proc"] = proc
+        try:
+            kill_res = surface_server._split_cancel("test-cancel-task")
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        finally:
+            surface_server._split_cancel_unregister("test-cancel-task", entry)
+        check("cancel endpoint core: kills the active worker process and sets its event",
+              kill_res.get("cancelled") is True and entry["event"].is_set() and proc.poll() is not None,
+              json.dumps(kill_res))
 
         # default marks = sidecar next to image
         auto = split_by_masks.split_by_masks(image, marks=None, out_dir=tmp / "auto", dry_run=True)

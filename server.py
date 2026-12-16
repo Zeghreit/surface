@@ -8,7 +8,9 @@ Serves the self-contained editor from this folder and exposes JSON routes:
   GET  /api/marks/load?image=<path> -> {ok, marks, sidecar} (404 when absent)
   POST /api/marks/save {image|name+out_dir, marks} -> {ok, path, marks}
   POST /api/split_by_masks {image, marks, out_dir?, style_prompt?, extra_prompt?,
-                            model?, options?, dry_run?, force?, want_data?}
+                            model?, options?, dry_run?, force?, want_data?,
+                            part_ids?, timeout_s?, task_id?, follow_up?}
+  POST /api/split_cancel {task_id} -> cancels the active split generation
 
 The Banana bridge has three modes:
   assetforge  uses AssetForge's logged-in Gemini web session (AF Chrome profile)
@@ -188,11 +190,68 @@ def mock_edit(prompt: str, has_image: bool) -> tuple[str, str]:
     return "data:image/png;base64," + base64.b64encode(png).decode("ascii"), f"mock edit: {prompt[:120]}"
 
 
-def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: float = 600.0) -> tuple[str, str]:
+SPLIT_CANCELS: dict[str, dict] = {}
+SPLIT_CANCELS_LOCK = threading.Lock()
+
+
+def _kill_process(proc) -> None:
+    """Kill a bridge worker (and its tree on Windows) so a cancelled generation stops now."""
+    if proc is None:
+        return
+    try:
+        if proc.poll() is not None:
+            return
+    except Exception:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True, timeout=5)
+        else:
+            proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def _split_cancel_register(task_id: str) -> dict:
+    entry = {"event": threading.Event(), "proc": None}
+    with SPLIT_CANCELS_LOCK:
+        SPLIT_CANCELS[task_id] = entry
+    return entry
+
+
+def _split_cancel_unregister(task_id: str, entry: dict) -> None:
+    with SPLIT_CANCELS_LOCK:
+        if SPLIT_CANCELS.get(task_id) is entry:
+            SPLIT_CANCELS.pop(task_id, None)
+
+
+def _split_cancel(task_id: str) -> dict:
+    tid = str(task_id or "").strip()
+    if not tid:
+        raise ValueError("task_id is required")
+    with SPLIT_CANCELS_LOCK:
+        entry = SPLIT_CANCELS.get(tid)
+    if not entry:
+        return {"ok": True, "cancelled": False, "task_id": tid, "note": "no active generation for this task"}
+    entry["event"].set()
+    with SPLIT_CANCELS_LOCK:
+        proc = entry.get("proc")
+    _kill_process(proc)
+    return {"ok": True, "cancelled": True, "task_id": tid}
+
+
+def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: float = 600.0,
+                    new_chat: bool = False, cancel_event=None, proc_hook=None) -> tuple[str, str]:
     worker = ROOT / "banana_worker.py"
     python = worker_python(af)
     if python is None:
         raise RuntimeError("No Python interpreter found for the AssetForge bridge")
+    if cancel_event is not None and cancel_event.is_set():
+        raise RuntimeError("Generation cancelled")
     tmp = Path(tempfile.mkdtemp(prefix="surface_banana_"))
     try:
         input_path = ""
@@ -206,6 +265,7 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: 
         req_json.write_text(json.dumps({
             "prompt": prompt, "input": input_path, "out": str(out_json),
             "af_dir": str(af), "timeout_ms": int(max(30.0, float(timeout)) * 1000),
+            "new_chat": bool(new_chat),
         }), encoding="utf-8")
         env = os.environ.copy()
         site = af / ".venv" / "Lib" / "site-packages"
@@ -218,13 +278,40 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: 
         env["PYTHONPATH"] = os.pathsep.join(paths)
         env["SURFACE_AF_DIR"] = str(af)
         env["PYTHONUTF8"] = "1"
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             [str(python), str(worker), str(req_json)],
-            cwd=str(af), env=env, capture_output=True, text=True,
-            timeout=max(45.0, float(timeout)) + 30.0,
+            cwd=str(af), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
+        if proc_hook is not None:
+            try:
+                proc_hook(proc)
+            except Exception:
+                pass
+        if cancel_event is not None and cancel_event.is_set():
+            _kill_process(proc)
+        timed_out = False
+        try:
+            try:
+                stdout, stderr = proc.communicate(timeout=max(45.0, float(timeout)) + 30.0)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                _kill_process(proc)
+                try:
+                    stdout, stderr = proc.communicate(timeout=5)
+                except Exception:
+                    stdout, stderr = "", ""
+        finally:
+            if proc_hook is not None:
+                try:
+                    proc_hook(None)
+                except Exception:
+                    pass
+        if cancel_event is not None and cancel_event.is_set():
+            raise RuntimeError("Generation cancelled")
+        if timed_out:
+            raise RuntimeError(f"AssetForge bridge timed out after {max(45.0, float(timeout)):.0f}s")
         if not out_json.exists():
-            tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[-1200:]
+            tail = ((stderr or "") + "\n" + (stdout or "")).strip()[-1200:]
             raise RuntimeError(f"AssetForge bridge worker failed (exit {proc.returncode}): {tail or 'no output'}")
         res = json.loads(out_json.read_text(encoding="utf-8"))
         if not res.get("ok"):
@@ -276,13 +363,18 @@ def gemini_api_edit(prompt: str, image_data_url: str | None, timeout: float | No
     raise RuntimeError(f"Gemini API returned no image ({reason})")
 
 
-def banana_edit(prompt: str, image_data_url: str | None = None, timeout: float | None = None) -> dict:
+def banana_edit(prompt: str, image_data_url: str | None = None, timeout: float | None = None,
+                new_chat: bool = False, cancel_event=None, proc_hook=None) -> dict:
     mode, af = resolve_mode()
     if mode == "mock":
         image, text = mock_edit(prompt, bool(image_data_url))
     elif mode == "assetforge":
         assert af is not None
-        image, text = assetforge_edit(prompt, image_data_url, af, timeout=(timeout if timeout is not None else 600.0))
+        image, text = assetforge_edit(
+            prompt, image_data_url, af,
+            timeout=(timeout if timeout is not None else 600.0),
+            new_chat=new_chat, cancel_event=cancel_event, proc_hook=proc_hook,
+        )
     elif mode == "gemini-api":
         image, text = gemini_api_edit(prompt, image_data_url, timeout=timeout)
     else:
@@ -370,6 +462,19 @@ def _split_request(body: dict) -> dict:
     else:
         out_dir = ""
     temp_dir = None
+    task_id = str(body.get("task_id") or "").strip()
+    follow_up = body.get("follow_up")
+    follow_up = None if follow_up is None else bool(follow_up)
+    cancel_entry = _split_cancel_register(task_id) if task_id else None
+
+    def _proc_hook(proc):
+        if cancel_entry is None:
+            return
+        with SPLIT_CANCELS_LOCK:
+            cancel_entry["proc"] = proc
+        if proc is not None and cancel_entry["event"].is_set():
+            _kill_process(proc)
+
     try:
         if image.startswith("data:"):
             mime, raw = parse_data_url(image)
@@ -400,16 +505,21 @@ def _split_request(body: dict) -> dict:
             options=options,
             dry_run=dry_run, force=bool(body.get("force")),
             part_ids=part_ids, timeout_s=timeout_s,
+            follow_up=follow_up,
+            cancel_event=(cancel_entry["event"] if cancel_entry else None),
+            proc_hook=(_proc_hook if cancel_entry else None),
         )
         if not dry_run:
             try:
                 log_dir = ROOT / "out" / "split"
                 log_dir.mkdir(parents=True, exist_ok=True)
-                entry = {
+                log_entry = {
                     "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "image": img_path.name,
                     "part_ids": part_ids,
+                    "follow_up": follow_up,
                     "ok": result.get("ok"),
+                    "cancelled": result.get("cancelled"),
                     "parts": [
                         {"id": p.get("id"), "label": p.get("label"),
                          "images": p.get("images"), "error": p.get("error")}
@@ -418,7 +528,7 @@ def _split_request(body: dict) -> dict:
                     "errors": result.get("errors") or [],
                 }
                 with (log_dir / "_requests.log").open("a", encoding="utf-8") as fh:
-                    fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+                    fh.write(json.dumps(log_entry, ensure_ascii=False) + "\n")
             except Exception:
                 pass
         if want_data:
@@ -434,6 +544,8 @@ def _split_request(body: dict) -> dict:
                     part["images_data"] = data_urls
         return result
     finally:
+        if cancel_entry is not None:
+            _split_cancel_unregister(task_id, cancel_entry)
         if temp_dir is not None:
             shutil.rmtree(temp_dir, ignore_errors=True)
 
@@ -513,7 +625,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urllib.parse.urlsplit(self.path).path
-        if path not in ("/api/banana", "/api/marks/save", "/api/split_by_masks"):
+        if path not in ("/api/banana", "/api/marks/save", "/api/split_by_masks", "/api/split_cancel"):
             self._json(404, {"ok": False, "error": "unknown route"})
             return
         try:
@@ -538,6 +650,8 @@ class Handler(BaseHTTPRequestHandler):
                     str(body.get("image") or ""), body.get("marks"),
                     str(body.get("out_dir") or ""), str(body.get("name") or ""),
                 )
+            elif path == "/api/split_cancel":
+                result = _split_cancel(body.get("task_id"))
             else:
                 result = _split_request(body)
             self._json(200, result)

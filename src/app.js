@@ -2666,6 +2666,7 @@ let splitImageData = '';
 let splitImageName = '';
 let splitMarks = null;
 let splitTimer = null;
+let splitActiveTaskId = '';
 
 function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -2696,6 +2697,8 @@ async function fetchSplit(dryRun, opts = {}) {
     want_data: !dryRun
   };
   if (opts.partIds && opts.partIds.length) payload.part_ids = opts.partIds;
+  if (opts.taskId) payload.task_id = opts.taskId;
+  if (opts.followUp !== undefined) payload.follow_up = !!opts.followUp;
   const res = await fetch(bridgeUrl('api/split_by_masks'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -2738,6 +2741,7 @@ function renderSplitPlan(data) {
     meta.className = 'meta';
     const bits = [];
     if (p._status === 'generating') bits.push('status: generating…');
+    else if (p._status === 'cancelled') bits.push('status: cancelled');
     else if (p._status === 'error') bits.push('status: error');
     else if (p._status === 'done') bits.push('status: done');
     else if (p._status === 'pending') bits.push('status: pending');
@@ -2803,10 +2807,32 @@ function openSplitDialog() {
 
 function closeSplitDialog() {
   if (splitBusy) {
-    splitCancelRequested = true;
-    if (splitAbort) splitAbort.abort();
+    cancelSplitRun();
   }
   els['modal-split'].hidden = true;
+}
+
+async function cancelSplitTask() {
+  const taskId = splitActiveTaskId;
+  if (!taskId) return null;
+  try {
+    const res = await fetch(bridgeUrl('api/split_cancel'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ task_id: taskId })
+    });
+    return await res.json().catch(() => null);
+  } catch (err) {
+    return null;
+  }
+}
+
+async function cancelSplitRun() {
+  if (!splitBusy) return;
+  splitCancelRequested = true;
+  els.splitCancel.disabled = true;
+  els.splitMsg.textContent = 'Cancelling generation task…';
+  try { await cancelSplitTask(); } catch (err) { /* ignore */ }
+  if (splitAbort) splitAbort.abort();
 }
 
 function splitGenerateLabel(text) {
@@ -2856,6 +2882,9 @@ async function runSplitParts(pending) {
   splitBusy = true;
   splitCancelRequested = false;
   splitAbort = new AbortController();
+  const taskId = 'split_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+  splitActiveTaskId = taskId;
+  let chatStarted = false;
   els.splitGenerate.disabled = true;
   els.splitRefresh.disabled = true;
   els.splitCancel.disabled = false;
@@ -2882,7 +2911,14 @@ async function runSplitParts(pending) {
       splitTimer = setInterval(tick, 1000);
       let res = null;
       try {
-        res = await fetchSplit(false, { partIds: [part.id], signal: splitAbort.signal });
+        res = await fetchSplit(false, {
+          partIds: [part.id], taskId, followUp: chatStarted, signal: splitAbort.signal
+        });
+        if (res && res.cancelled) {
+          part._status = 'cancelled';
+          part._error = 'Cancelled';
+          break;
+        }
         const got = (res.parts || [])[0];
         if (got) {
           const status = (got.images && got.images.length) ? 'done' : 'error';
@@ -2896,7 +2932,8 @@ async function runSplitParts(pending) {
         if (res.out_dir) data.out_dir = res.out_dir;
       } catch (err) {
         if (splitCancelRequested || (err && err.name === 'AbortError')) {
-          part._status = 'pending';
+          part._status = 'cancelled';
+          part._error = 'Cancelled';
           break;
         }
         part._status = 'error';
@@ -2906,6 +2943,7 @@ async function runSplitParts(pending) {
         splitTimer = null;
       }
       if (part._status === 'done') doneCount++;
+      chatStarted = part._status === 'done';
       data.errors = data.parts
         .filter((p) => p._status === 'error')
         .map((p) => `${p.label}: ${p._error || 'error'}`);
@@ -2913,8 +2951,8 @@ async function runSplitParts(pending) {
     }
     const failed = data.parts.filter((p) => !(p.images && p.images.length)).length;
     if (splitCancelRequested) {
-      els.splitMsg.textContent = `Stopped · generated ${doneCount} of ${data.parts.length} part(s).`;
-      toast('Split generation stopped');
+      els.splitMsg.textContent = `Cancelled · generated ${doneCount} of ${data.parts.length} part(s).`;
+      toast('Split generation cancelled');
     } else if (failed === 0) {
       els.splitMsg.textContent = `Generated ${doneCount} part(s) · saved to ${data.out_dir}`;
       toast(`Split by masks · ${doneCount} part(s) ready`);
@@ -2932,6 +2970,7 @@ async function runSplitParts(pending) {
     splitTimer = null;
     splitBusy = false;
     splitAbort = null;
+    splitActiveTaskId = '';
     els.splitCancel.disabled = false;
     els.splitRefresh.disabled = false;
     els.splitGenerate.classList.remove('busy');
@@ -3380,7 +3419,10 @@ function setupEvents() {
     if (m.id === 'modal-split') closeSplitDialog();
     else m.hidden = true;
   }));
-  els.splitCancel.addEventListener('click', closeSplitDialog);
+  els.splitCancel.addEventListener('click', () => {
+    if (splitBusy) cancelSplitRun();
+    else closeSplitDialog();
+  });
   els.splitRefresh.addEventListener('click', () => requestSplitPlan());
   els.splitGenerate.addEventListener('click', generateSplitParts);
 

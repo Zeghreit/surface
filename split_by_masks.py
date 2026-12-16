@@ -100,6 +100,7 @@ def build_part_prompt(image_name: str, groups: list[dict], target: dict,
         "The colored dots and rings on the reference mark parts of the concept; one color = one part, and a part can have many markers.",
         "LEGEND (color = part label):",
         legend,
+        "I will ask for the required parts one by one in this chat; this first message asks for the first part. Keep the attached reference in mind for the follow-up requests.",
         f"TARGET PART TO EXTRACT: {target['color']} = {target_label}",
         "TASK: Extract ONLY the target part as a single isolated concept asset on a clean, neutral, flat mid-grey background, centered with generous margins.",
         "Preserve the original concept's art style, colors, materials, proportions, silhouette and lighting. Do not include the rest of the character, other parts, environment, scenery or text.",
@@ -113,18 +114,39 @@ def build_part_prompt(image_name: str, groups: list[dict], target: dict,
     return "\n".join(lines)
 
 
-def make_overlay_image(img: Image.Image, groups: list[dict], target_id: str) -> Image.Image:
+def build_followup_prompt(groups: list[dict], target: dict,
+                          style_prompt: str = "", extra_prompt: str = "") -> str:
+    """Follow-up directive for the same new chat: no new image upload, next part only."""
+    target_label = effective_label(target)
+    legend = "; ".join(f"{g['color']} = {effective_label(g)}" for g in groups)
+    lines = [
+        "Continue in the same chat using the reference concept image and its color legend that you received in the first message.",
+        f"LEGEND (color = part label): {legend}",
+        f"NEXT PART TO EXTRACT: {target['color']} = {target_label}",
+        "Generate ONLY this next part as a single isolated concept asset on a clean, neutral, flat mid-grey background, centered with generous margins.",
+        "Keep exactly the same art style, colors, materials, proportions, silhouette and lighting as the reference concept. Do not include the rest of the character, other parts, environment, scenery or text.",
+        "All colored markers and the legend on the reference are guides only: DO NOT draw any colored dots, rings, outlines, labels, legend or guide lines in the result.",
+        "Return one image that contains only this isolated part.",
+    ]
+    if style_prompt:
+        lines.append("Style prompt: " + str(style_prompt).strip())
+    if extra_prompt:
+        lines.append("Extra prompt: " + str(extra_prompt).strip())
+    return "\n".join(lines)
+
+
+def make_overlay_image(img: Image.Image, groups: list[dict], target_id: str | None = None) -> Image.Image:
     """Original concept + colored markers (target emphasized) + legend."""
     base = img.convert("RGBA")
     w, h = base.size
     overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
     draw = ImageDraw.Draw(overlay)
     radius = max(4, int(round(min(w, h) * 0.012)))
-    target = next((g for g in groups if g["id"] == target_id), None)
+    target = next((g for g in groups if g["id"] == target_id), None) if target_id else None
     for g in groups:
         color = _rgba(g["color"], 235)
         is_target = (target is not None and g["id"] == target["id"])
-        r = radius * 2 if is_target else radius
+        r = int(round(radius * 1.5)) if target is None else (radius * 2 if is_target else radius)
         for pt in g["points"]:
             x = float(pt[0]) * w
             y = float(pt[1]) * h
@@ -161,7 +183,7 @@ def make_overlay_image(img: Image.Image, groups: list[dict], target_id: str) -> 
     return Image.alpha_composite(base, overlay).convert("RGB")
 
 
-def _overlay_data_url(img: Image.Image, groups: list[dict], target_id: str) -> str:
+def _overlay_data_url(img: Image.Image, groups: list[dict], target_id: str | None = None) -> str:
     out = make_overlay_image(img, groups, target_id)
     buf = io.BytesIO()
     out.save(buf, format="PNG")
@@ -195,11 +217,16 @@ def _decode_data_url(data_url: str) -> bytes:
     return base64.b64decode(data_url.split(",", 1)[1])
 
 
-def _generate_with_bridge(prompt: str, overlay_data_url: str, timeout_s: float | None = None) -> dict:
+def _generate_with_bridge(prompt: str, overlay_data_url: str | None, timeout_s: float | None = None,
+                          new_chat: bool = False, attach: bool = True,
+                          cancel_event=None, proc_hook=None) -> dict:
     """Call Surface's Banana bridge (server.banana_edit) without duplicating keys/config."""
     import server  # local repo module; lazy import avoids circular import at server startup
     server.load_dotenv()
-    res = server.banana_edit(prompt, overlay_data_url, timeout=timeout_s)
+    res = server.banana_edit(
+        prompt, (overlay_data_url if attach else None), timeout=timeout_s,
+        new_chat=new_chat, cancel_event=cancel_event, proc_hook=proc_hook,
+    )
     if not res or not res.get("image"):
         raise RuntimeError("Banana bridge returned no image")
     return res
@@ -210,7 +237,8 @@ def _generate_with_bridge(prompt: str, overlay_data_url: str, timeout_s: float |
 def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                    extra_prompt: str = "", model=None, options=None,
                    dry_run: bool = False, force: bool = False,
-                   part_ids=None, timeout_s=None) -> dict:
+                   part_ids=None, timeout_s=None, follow_up: bool | None = None,
+                   cancel_event=None, proc_hook=None) -> dict:
     """Generate one isolated concept image per marks group.
 
     image: path to the source concept image.
@@ -221,6 +249,12 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
     force: allow overwriting <stem>_<slug>_01.png; otherwise next free _NN is used.
     part_ids: optional list of group ids to generate (others stay in the prompt legend).
     timeout_s: per-part generation timeout (default env SURFACE_SPLIT_PART_TIMEOUT_S or 240 s).
+    follow_up: None = auto (first part starts a fresh chat with the reference upload,
+               later parts continue the same chat with text-only directives; a failed
+               part makes the next part start fresh again); False = force fresh chat
+               with the reference upload; True = continue the current chat (no upload).
+    cancel_event: threading.Event; when set, the current worker is killed by the
+               server and the loop stops without starting further parts.
     Returns {"ok", "tool", "image", "out_dir", "dry_run", "parts", "errors", "cost", ...}.
     """
     image_path = Path(image).expanduser().resolve()
@@ -249,15 +283,20 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
         "image": str(image_path), "out_dir": str(out_path),
         "dry_run": bool(dry_run), "force": bool(force),
         "part_timeout_s": part_timeout,
+        "cancelled": False,
         "parts": [], "errors": [], "options": options or {}, "model": model,
     }
+    if part_ids and not groups:
+        base_result.update({"ok": False, "errors": ["no matching part_ids: " + ", ".join(str(x) for x in part_ids)],
+                            "cost": {"known": True, "credits": 0, "mode": "none"}})
+        return base_result
     if not groups:
         base_result.update({"ok": False, "errors": ["marks has no groups with points"],
                             "cost": {"known": True, "credits": 0, "mode": "none"}})
         return base_result
-    if part_ids and not groups:
-        base_result.update({"ok": False, "errors": ["no matching part_ids: " + ", ".join(str(x) for x in part_ids)],
-                            "cost": {"known": True, "credits": 0, "mode": "none"}})
+    if not dry_run and cancel_event is not None and cancel_event.is_set():
+        base_result.update({"ok": False, "cancelled": True, "errors": ["cancelled"],
+                            "cost": {"known": True, "credits": 0, "mode": "cancelled"}})
         return base_result
     if not dry_run:
         out_path.mkdir(parents=True, exist_ok=True)
@@ -270,10 +309,25 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
     modes: set[str] = set()
     used_targets: set[str] = set()
     stem = image_path.stem
-    for g in groups:
+    need_new_chat = True
+    shared_overlay: str | None = None
+    cancelled = False
+    for idx, g in enumerate(groups):
+        if not dry_run and cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            break
         label = effective_label(g)
         slug = slugify(label, fallback=slugify(g["id"], "part") or "part")
-        prompt = build_part_prompt(image_path.name, all_groups, g, style_prompt, extra_prompt)
+        if dry_run:
+            fresh = (idx == 0) if follow_up is None else (not follow_up)
+        elif follow_up is None:
+            fresh = need_new_chat
+        else:
+            fresh = not follow_up
+        if fresh:
+            prompt = build_part_prompt(image_path.name, all_groups, g, style_prompt, extra_prompt)
+        else:
+            prompt = build_followup_prompt(all_groups, g, style_prompt, extra_prompt)
         target = next_target(out_path, stem, slug, EXT, force)
         if str(target) in used_targets:
             # force must never make two parts of the same run overwrite each other
@@ -297,8 +351,16 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             parts.append(part)
             continue
         try:
-            overlay = _overlay_data_url(base_img, all_groups, g["id"])
-            gen = _generate_with_bridge(prompt, overlay, part_timeout)
+            overlay = None
+            if fresh:
+                if shared_overlay is None:
+                    shared_overlay = _overlay_data_url(base_img, all_groups, None)
+                overlay = shared_overlay
+            gen = _generate_with_bridge(
+                prompt, overlay, part_timeout,
+                new_chat=fresh, attach=fresh,
+                cancel_event=cancel_event, proc_hook=proc_hook,
+            )
             raw = _decode_data_url(gen["image"])
             out_img = Image.open(io.BytesIO(raw))
             out_img.load()
@@ -318,11 +380,22 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             part["mode"] = gen.get("mode") or ""
             if part["mode"]:
                 modes.add(part["mode"])
+            if follow_up is None:
+                need_new_chat = False
         except Exception as e:  # one part failure must not lose the others
+            if cancel_event is not None and cancel_event.is_set():
+                part["error"] = "Cancelled"
+                part["images"] = []
+                errors.append(f"{g['id']} ({label}): cancelled")
+                parts.append(part)
+                cancelled = True
+                break
             msg = f"{g['id']} ({label}): {type(e).__name__}: {e}"
             errors.append(msg)
             part["error"] = str(e)[:1000]
             part["images"] = []
+            if follow_up is None:
+                need_new_chat = True
         parts.append(part)
     if dry_run:
         cost = {"known": True, "credits": 0, "mode": "dry_run", "note": "dry run: no generation"}
@@ -334,7 +407,8 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             "mode": ",".join(sorted(modes)) if modes else "unknown",
             "note": "Gemini Nano Banana via Surface bridge; billing depends on bridge mode (Gemini web subscription or API key).",
         }
-    base_result.update({"ok": not errors, "parts": parts, "errors": errors, "cost": cost})
+    base_result.update({"ok": (not errors) and (not cancelled), "cancelled": cancelled,
+                        "parts": parts, "errors": errors, "cost": cost})
     return base_result
 
 
