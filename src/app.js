@@ -3371,6 +3371,9 @@ function onKeyDown(ev) {
     if (k === 'n') { ev.preventDefault(); openNewDialog(); return; }
     if (k === 'o') { ev.preventDefault(); if (ev.shiftKey) els.fileLayer.click(); else els.fileOpen.click(); return; }
     if (k === 's') { ev.preventDefault(); openExportDialog(); return; }
+    // Leave all other Ctrl/Cmd shortcuts to the browser — Ctrl/Cmd+V must reach
+    // the paste event instead of falling through to the single-key tool hotkeys.
+    return;
   }
   if (ev.key === 'Enter' && state.tool === 'crop' && state.crop) { ev.preventDefault(); applyCrop(); return; }
   if (state.tool === 'marks' && (ev.key === 'Delete' || ev.key === 'Backspace')) {

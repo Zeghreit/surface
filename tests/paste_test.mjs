@@ -97,6 +97,26 @@ async function main() {
     check('paste API exposed', await st("typeof Surface.pasteFromClipboard === 'function' && typeof Surface.pasteImageFiles === 'function'"));
     check('paste UI present: Layers button + menu item', await st("Boolean(document.getElementById('btnPasteImage')) && Boolean(document.querySelector('#menu [data-action=\"pasteImage\"]'))"));
 
+    // keydown must not swallow Ctrl+V as the V/Move tool hotkey
+    const hotkey = await ev(`(() => {
+      const before = Surface.state.tool;
+      const ctrlV = new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', ctrlKey: true, bubbles: true, cancelable: true });
+      window.dispatchEvent(ctrlV);
+      const afterCtrlV = Surface.state.tool;
+      const ctrlB = new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', ctrlKey: true, bubbles: true, cancelable: true });
+      window.dispatchEvent(ctrlB);
+      const afterCtrlB = Surface.state.tool;
+      const plainV = new KeyboardEvent('keydown', { key: 'v', code: 'KeyV', bubbles: true, cancelable: true });
+      window.dispatchEvent(plainV);
+      const afterPlainV = Surface.state.tool;
+      const plainB = new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', bubbles: true, cancelable: true });
+      window.dispatchEvent(plainB);
+      return { before, afterCtrlV, afterCtrlB, afterPlainV, afterPlainB: Surface.state.tool, ctrlVPrevented: ctrlV.defaultPrevented, ctrlBPrevented: ctrlB.defaultPrevented };
+    })()`);
+    check('keyboard: Ctrl+V reaches the browser (not swallowed by V/Move)', hotkey.ctrlVPrevented === false && hotkey.afterCtrlV === hotkey.before, JSON.stringify(hotkey));
+    check('keyboard: Ctrl+B does not trigger B/Brush; plain V/B hotkeys still work',
+      hotkey.ctrlBPrevented === false && hotkey.afterCtrlB === hotkey.before && hotkey.afterPlainV === 'move' && hotkey.afterPlainB === 'brush', JSON.stringify(hotkey));
+
     const png = pngBytes(140, 90, [230, 80, 40]);
     const pngB64 = png.toString('base64');
     const pasteFile = async (expr) => ev(`(() => { ${expr} })()`);
