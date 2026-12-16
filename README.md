@@ -62,11 +62,15 @@ run.bat
 - Undo/Redo (снимки состояния, до ~80 шагов; шаги Marks лёгкие — только точки),
   Copy/Cut/Paste выделения,
   Delete, Ctrl+A / Ctrl+D, стрелки двигают активный слой.
-- Вставка изображения из буфера обмена (Ctrl+V / контекстное меню Paste):
-  картинка из ОС добавляется **новым слоем** над активным, в натуральном
-  размере по центру (крупнее документа — масштабируется до вписывания);
-  несколько картинок — несколько слоёв. Если в буфере ОС нет картинки,
-  Ctrl+V вставляет внутреннее скопированное выделение.
+- Вставка изображения из буфера обмена: **Ctrl+V**, пункт меню
+  **Paste image from clipboard** или кнопка с буфером в Layers. Картинка из ОС
+  добавляется **новым слоем** над активным, в натуральном размере по центру
+  (крупнее документа — масштабируется до вписывания); несколько картинок —
+  несколько слоёв. Поддержаны image-файлы (в том числе с пустым MIME), HTML-only
+  буфер с `<img src>` (включая `data:`) и явное чтение через
+  `navigator.clipboard.read()` (нужно разрешение браузера; Ctrl+V внутри
+  текстового поля с картинкой без текста тоже вставляет слой). Если в буфере ОС
+  нет картинки, Ctrl+V вставляет внутреннее скопированное выделение.
 - Экспорт PNG / JPG / WebP с именем и качеством; сохранение/открытие проекта
   `.surface.json` со всеми слоями.
 - Banana: промпт редактирует видимый композит (или генерирует картинку без
@@ -284,6 +288,8 @@ Surface уже экспортирует API на странице (`window.Surfa
   `downloadMarksJson()`, `importMarksFile(file)`, `saveMarksSidecar(imagePath?)`,
   `loadMarksSidecar(imagePath?)`, `openSplitDialog()`; событие
   `surface:marks-change` (см. раздел Marks);
+- буфер: `pasteImageFiles(files)`, `pasteFromClipboard()` (async, читает
+  `navigator.clipboard.read()`; при отказе в разрешении возвращает 0);
 - `?image=<url>&name=<name>` — открыть картинку сразу при загрузке (same-origin / CORS);
 - `?bridge=<url>` — адрес моста Banana (или поле Bridge в панели / localStorage).
 
@@ -298,6 +304,7 @@ Surface уже экспортирует API на странице (`window.Surfa
 
 ```bat
 node tests\smoke_test.mjs
+node tests\paste_test.mjs
 node tests\marks_test.mjs
 py tests\split_masks_check.py
 ```
@@ -315,6 +322,11 @@ generate, мобильная шапка, отсутствие console errors. С
 экспортный чекбокс sidecar, dry-run плана Split by masks и mock-генерацию через
 `/api/split_by_masks`, sidecar HTTP-роуты, сценарий edited-image; скриншоты —
 `artifacts/surface_marks.png`, `artifacts/surface_split_dialog.png`.
+
+`paste_test.mjs` проверяет вставку из буфера: файл с пустым MIME, HTML-only
+`<img src="data:...">`, кнопку `Paste image from clipboard` через
+`navigator.clipboard.read()`, картинку без текста в текстовом поле, обычный
+текстовый Ctrl+V (не должен добавлять слой) и toast для пустого буфера.
 
 `split_masks_check.py` проверяет Python-функцию и CLI без браузера: канонизацию,
 группировку по цвету, кириллический slug, sidecar, `dry_run` без файлов, mock-
@@ -355,4 +367,7 @@ overlay.
   файлов; при отказе одной части остальные сохраняются, но общий `ok=false`.
 - Маркеры привязаны к нормализованным координатам текущего документа; при
   открытии другой картинки они сбрасываются. Большие изображения в пределах
-  текущего лимита сервера `MAX_BODY` (~40 МБ) передаются в data URL.
+  текущего лимита сервера `MAX_BODY` (~64 МБ) передаются в data URL.
+- Явная вставка кнопкой/пунктом меню и fallback `navigator.clipboard.read()`
+  требуют разрешения браузера на чтение буфера (Chrome спросит один раз);
+  Ctrl+V с image-файлом в буфере работает без разрешения.

@@ -139,7 +139,7 @@ function cacheEls() {
     'textBar', 'textInput', 'textSize', 'textFont', 'textApply', 'textCancel', 'toast',
     'statusbar', 'statSize', 'statLayer', 'statPos', 'zoomOut', 'zoomIn', 'zoomLabel', 'zoomFit',
     'panels', 'panel-layers', 'panel-adjust', 'panel-banana', 'layerList',
-    'btnAddLayer', 'btnDupLayer', 'btnDelLayer', 'btnLayerUp', 'btnLayerDown', 'btnMergeDown',
+    'btnAddLayer', 'btnPasteImage', 'btnDupLayer', 'btnDelLayer', 'btnLayerUp', 'btnLayerDown', 'btnMergeDown',
     'layerOpacity', 'layerOpacityVal', 'layerBlend', 'canvasColor', 'canvasColorTop',
     'canvasSwatches', 'fgColor', 'bgColor', 'swapColors', 'brushSize', 'brushSizeVal',
     'brushOpacity', 'brushOpacityVal', 'brushHardness', 'brushHardnessVal', 'bucketTol',
@@ -1223,6 +1223,87 @@ async function pasteImageFiles(files) {
     if (addPastedImageLayer(img)) added++;
   }
   return added;
+}
+
+const CLIPBOARD_IMAGE_EXT = /\.(png|jpe?g|webp|gif|bmp|avif|tiff?)$/i;
+
+function clipboardImageFiles(dt) {
+  const files = [];
+  const seen = new Set();
+  const push = (f) => {
+    if (!f) return;
+    const type = String(f.type || '').toLowerCase();
+    const name = String(f.name || '').toLowerCase();
+    const looksImage = type.startsWith('image/') || (!type && CLIPBOARD_IMAGE_EXT.test(name));
+    if (!looksImage) return;
+    const key = [name, type, f.size, f.lastModified].join('|');
+    if (seen.has(key)) return;
+    seen.add(key);
+    files.push(f);
+  };
+  if (dt) {
+    try { for (const f of (dt.files || [])) push(f); } catch (err) { /* ignore */ }
+    try {
+      for (const item of (dt.items || [])) {
+        if (item.kind === 'file' && (!item.type || item.type.startsWith('image/'))) push(item.getAsFile());
+      }
+    } catch (err) { /* ignore */ }
+  }
+  return files;
+}
+
+function clipboardHtmlImageSrc(html) {
+  if (!html) return '';
+  try {
+    const doc = new DOMParser().parseFromString(String(html), 'text/html');
+    const img = doc.querySelector('img[src]');
+    const src = img && img.getAttribute('src');
+    return src ? String(src).trim() : '';
+  } catch (err) { return ''; }
+}
+
+async function imageFromClipboardSrc(src) {
+  let s = String(src || '').trim();
+  if (!s) return null;
+  s = s.replace(/&amp;/g, '&');
+  if (!/^data:/i.test(s) && !/^blob:/i.test(s)) {
+    try { s = new URL(s, location.href).href; } catch (err) { /* use as-is */ }
+  }
+  if (/^data:/i.test(s)) return await loadImage(s);
+  const res = await fetch(s, { credentials: 'omit', cache: 'no-store' });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  try { return await loadImage(url); } finally { URL.revokeObjectURL(url); }
+}
+
+async function pasteFromClipboard(opts = {}) {
+  if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+    if (!opts.silent) toast('This browser cannot read the clipboard — use Ctrl+V or the Open button');
+    return 0;
+  }
+  let items;
+  try { items = await navigator.clipboard.read(); }
+  catch (err) {
+    if (!opts.silent) toast('Clipboard read was blocked — allow clipboard access for this page, then try again');
+    return 0;
+  }
+  const files = [];
+  for (const item of (items || [])) {
+    const types = Array.isArray(item.types) ? item.types : [];
+    const type = types.find((t) => /^image\//i.test(t));
+    if (!type) continue;
+    try {
+      const blob = await item.getType(type);
+      const ext = type.split('/')[1].replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '') || 'png';
+      files.push(new File([blob], `clipboard-${files.length + 1}.${ext}`, { type }));
+    } catch (err) { /* try next clipboard item */ }
+  }
+  if (!files.length) {
+    if (!opts.silent) toast('No image in the clipboard');
+    return 0;
+  }
+  return await pasteImageFiles(files);
 }
 
 async function openImageFromSrc(src, name = 'Image') {
@@ -2964,6 +3045,7 @@ function setupEvents() {
     if (action === 'new') openNewDialog();
     else if (action === 'open') els.fileOpen.click();
     else if (action === 'addImage') els.fileLayer.click();
+    else if (action === 'pasteImage') pasteFromClipboard();
     else if (action === 'openProject') els.fileProject.click();
     else if (action === 'export') openExportDialog();
     else if (action === 'saveProject') saveProject();
@@ -3068,6 +3150,7 @@ function setupEvents() {
 
   // layers
   els.btnAddLayer.addEventListener('click', addLayer);
+  els.btnPasteImage.addEventListener('click', () => pasteFromClipboard());
   els.btnDupLayer.addEventListener('click', duplicateLayer);
   els.btnDelLayer.addEventListener('click', deleteLayer);
   els.btnLayerUp.addEventListener('click', () => moveLayer(1));
@@ -3362,29 +3445,44 @@ function onKeyUp(ev) {
   }
 }
 
-function onPaste(ev) {
+async function onPaste(ev) {
   const tag = (ev.target && ev.target.tagName) || '';
-  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-  const dt = ev.clipboardData;
-  if (!dt) return;
-  const files = [];
-  if (dt.files && dt.files.length) {
-    for (const f of dt.files) {
-      if (f && f.type && f.type.startsWith('image/')) files.push(f);
-    }
-  }
-  if (!files.length && dt.items && dt.items.length) {
-    for (const item of dt.items) {
-      if (item.kind === 'file' && item.type && item.type.startsWith('image/')) {
-        const f = item.getAsFile();
-        if (f) files.push(f);
-      }
-    }
+  const typing = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (ev.target && ev.target.isContentEditable);
+  const dt = ev.clipboardData || null;
+  const files = clipboardImageFiles(dt);
+  if (typing) {
+    let hasText = false;
+    try { hasText = !!String(dt && dt.getData('text/plain') || '').trim(); } catch (err) { hasText = false; }
+    // Keep normal text paste intact, but an image-only clipboard can still
+    // become a layer even while a text field has focus.
+    if (hasText) return;
   }
   if (files.length) {
     ev.preventDefault();
-    pasteImageFiles(files);
+    await pasteImageFiles(files);
     return;
+  }
+  let types = [];
+  try { types = dt ? Array.from(dt.types || []) : []; } catch (err) { types = []; }
+  const hasPlainText = types.includes('text/plain');
+  if (!hasPlainText && dt) {
+    let html = '';
+    try { html = dt.getData('text/html') || ''; } catch (err) { html = ''; }
+    const src = clipboardHtmlImageSrc(html);
+    if (src) {
+      ev.preventDefault();
+      try {
+        const img = await imageFromClipboardSrc(src);
+        if (img) { addPastedImageLayer(img); return; }
+      } catch (err) { /* fall through to async clipboard read */ }
+    }
+  }
+  // Some apps (notably images copied from a browser page) expose no File in
+  // clipboardData; ask the async Clipboard API after the user-triggered paste.
+  const interestingTypes = types.some((t) => /^image\//i.test(t) || /html|uri-list/i.test(t));
+  if (!hasPlainText && (interestingTypes || (!typing && (!dt || types.length === 0)))) {
+    const added = await pasteFromClipboard({ silent: true });
+    if (added) { ev.preventDefault(); return; }
   }
   // No OS image in the clipboard: paste an in-app copied selection, if any.
   if (clipboard) {
@@ -3439,6 +3537,7 @@ function boot() {
     addLayerFromImage,
     addPastedImageLayer,
     pasteImageFiles,
+    pasteFromClipboard,
     setCanvasColor,
     flattenToCanvas,
     undo,

@@ -42,6 +42,7 @@
   <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4L3 8l4 4M3 8h13M17 20l4-4-4-4M21 16H8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M4 12h16" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
   <symbol id="i-marks" viewBox="0 0 24 24"><path d="M12 21s6-5.4 6-10a6 6 0 10-12 0c0 4.6 6 10 6 10z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.2" fill="currentColor"/></symbol>
+  <symbol id="i-paste" viewBox="0 0 24 24"><rect x="6" y="5" width="12" height="16" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9 5V3h6v2M9 10h6M9 14h6M9 18h4" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
 </svg>
 
 <div id="app">
@@ -63,6 +64,7 @@
     <button type="button" data-action="new">New canvas…<span class="k">Ctrl+N</span></button>
     <button type="button" data-action="open">Open image…<span class="k">Ctrl+O</span></button>
     <button type="button" data-action="addImage">Add image as layer…<span class="k">Ctrl+Shift+O</span></button>
+    <button type="button" data-action="pasteImage">Paste image from clipboard<span class="k">Ctrl+V</span></button>
     <button type="button" data-action="openProject">Open project…<span class="k">.surface.json</span></button>
     <div class="sep"></div>
     <button type="button" data-action="export">Export image…<span class="k">Ctrl+S</span></button>
@@ -199,6 +201,7 @@
         <div class="sec-title">Stack</div>
         <div class="row">
           <button id="btnAddLayer" class="icon-btn small" type="button" title="New layer"><svg><use href="#i-plus"/></svg></button>
+          <button id="btnPasteImage" class="icon-btn small" type="button" title="Paste image from clipboard"><svg><use href="#i-paste"/></svg></button>
           <button id="btnDupLayer" class="icon-btn small" type="button" title="Duplicate layer"><svg><use href="#i-copy"/></svg></button>
           <button id="btnDelLayer" class="icon-btn small" type="button" title="Delete layer"><svg><use href="#i-trash"/></svg></button>
           <button id="btnLayerUp" class="icon-btn small" type="button" title="Move layer up"><svg><use href="#i-up"/></svg></button>
