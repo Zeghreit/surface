@@ -253,6 +253,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create_desktop_short
   трёх повторов проверка всё ещё не принимает часть, запрос завершается
   ошибкой, в чат уходит следующий `next part`, а часть в плане/листе ожидания
   Surface показывает `ERROR` (иконка Retry у части — для нового запроса);
+- **модель чата:** перед каждым запросом Split (маска/setup и `next part`)
+  bridge/worker передаёт `model="Neon"`; `gemini.generate` проверяет кнопку
+  выбора режима в чате и, если там не Neon, выбирает пункт **Neon** в меню
+  (`[role=menuitemradio]`); если уже Neon — меню не трогается. Это работает и
+  для новых чатов, и для follow-up в существующем чате;
 - вызывает существующий мост Surface Banana (`server.banana_edit`), поэтому
   ключи/режим те же: `SURFACE_BANANA=auto|assetforge|gemini-api|mock`;
 - пишет PNG маски (`<image_stem>_mask_01.png`) и PNG по частям:

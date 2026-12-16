@@ -147,7 +147,8 @@ def main() -> int:
         def bridge_spy(prompt, overlay, timeout_s=None, **kwargs):
             calls.append({"prompt": prompt, "has_overlay": overlay is not None,
                           "new_chat": kwargs.get("new_chat"), "attach": kwargs.get("attach"),
-                          "retries": kwargs.get("retries"), "validate": kwargs.get("validate")})
+                          "retries": kwargs.get("retries"), "validate": kwargs.get("validate"),
+                          "model": kwargs.get("model")})
             return orig_spy(prompt, overlay, timeout_s, **kwargs)
         split_by_masks._generate_with_bridge = bridge_spy
         try:
@@ -164,8 +165,8 @@ def main() -> int:
               all(c["new_chat"] is False and c["attach"] is False and c["has_overlay"] is False and
                   c["prompt"] == "next part" for c in calls[1:]),
               str([(c["new_chat"], c["attach"], c["prompt"][:40]) for c in calls[1:]]))
-        check("retry policy: mask and every part request ask the bridge for 3 retry-icon retries + image check",
-              all(c["retries"] == 3 and c["validate"] == "image" for c in calls), str(calls))
+        check("retry/model policy: mask and every part request use model Neon + 3 retry-icon retries + image check",
+              all(c["retries"] == 3 and c["validate"] == "image" and c["model"] == "Neon" for c in calls), str(calls))
 
         # explicit mask phase + mask-guided follow-up (used by the Surface UI per-part loop)
         mask_only = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "mask_phase", phase="mask")
@@ -207,6 +208,7 @@ def main() -> int:
         check("consume: still sends one 'next part' to keep the chat order, marks the part error and stores no image",
               len(consume_calls) == 1 and consume_calls[0]["prompt"] == "next part" and
               consume_calls[0]["new_chat"] is False and consume_calls[0]["retries"] == 0 and
+              consume_calls[0]["model"] == "Neon" and
               consumed["ok"] is False and consumed["parts"][0]["images"] == [] and
               "not found in the mask" in consumed["parts"][0]["error"], json.dumps(consumed.get("parts")))
 

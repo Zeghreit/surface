@@ -44,6 +44,7 @@ VERSION = "1.0"
 EXT = "png"
 SPLIT_RETRIES = 3
 NEXT_PART_PROMPT = "next part"
+MODEL_NAME = "Neon"
 
 
 # ------------------------------------------------------------------ markers ---
@@ -347,14 +348,14 @@ def _decode_data_url(data_url: str) -> bytes:
 def _generate_with_bridge(prompt: str, overlay_data_url: str | None, timeout_s: float | None = None,
                           new_chat: bool = False, attach: bool = True,
                           cancel_event=None, proc_hook=None,
-                          retries: int = 0, validate=None) -> dict:
+                          retries: int = 0, validate=None, model: str | None = None) -> dict:
     """Call Surface's Banana bridge (server.banana_edit) without duplicating keys/config."""
     import server  # local repo module; lazy import avoids circular import at server startup
     server.load_dotenv()
     res = server.banana_edit(
         prompt, (overlay_data_url if attach else None), timeout=timeout_s,
         new_chat=new_chat, cancel_event=cancel_event, proc_hook=proc_hook,
-        retries=retries, validate=validate,
+        retries=retries, validate=validate, model=model,
     )
     if not res or not res.get("image"):
         raise RuntimeError("Banana bridge returned no image")
@@ -406,7 +407,7 @@ def _generate_color_mask(base_img: Image.Image, image_name: str, groups: list[di
     overlay = _overlay_data_url(base_img, groups, None)
     res = _generate_with_bridge(prompt, overlay, part_timeout, new_chat=True, attach=True,
                                 cancel_event=cancel_event, proc_hook=proc_hook,
-                                retries=SPLIT_RETRIES, validate="image")
+                                retries=SPLIT_RETRIES, validate="image", model=MODEL_NAME)
     raw = _decode_data_url(res["image"])
     target = next_target(out_path, stem, "mask", EXT, force)
     mimg = _write_png(raw, target)
@@ -611,7 +612,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             try:
                 _generate_with_bridge(NEXT_PART_PROMPT, None, part_timeout, new_chat=False, attach=False,
                                       cancel_event=cancel_event, proc_hook=proc_hook,
-                                      retries=0, validate=None)
+                                      retries=0, validate=None, model=MODEL_NAME)
             except Exception as e:  # noqa: BLE001
                 if _cancelled(cancel_event):
                     cancelled = True
@@ -631,7 +632,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             try:
                 _generate_with_bridge(NEXT_PART_PROMPT, None, part_timeout, new_chat=False, attach=False,
                                       cancel_event=cancel_event, proc_hook=proc_hook,
-                                      retries=0, validate=None)
+                                      retries=0, validate=None, model=MODEL_NAME)
             except Exception:  # noqa: BLE001
                 pass
             msg = f"{g['id']} ({label}): color {g['color']} was not found in the generated color mask"
@@ -643,7 +644,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
         try:
             res = _generate_with_bridge(prompt, None, part_timeout, new_chat=False, attach=False,
                                         cancel_event=cancel_event, proc_hook=proc_hook,
-                                        retries=SPLIT_RETRIES, validate="image")
+                                        retries=SPLIT_RETRIES, validate="image", model=MODEL_NAME)
             raw = _decode_data_url(res["image"])
             _write_png(raw, target)
             part["images"] = [str(target)]

@@ -270,7 +270,7 @@ def _split_cancel(task_id: str) -> dict:
 
 def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: float = 600.0,
                     new_chat: bool = False, cancel_event=None, proc_hook=None,
-                    retries: int = 0, validate=None) -> tuple[str, str]:
+                    retries: int = 0, validate=None, model: str | None = None) -> tuple[str, str]:
     worker = ROOT / "banana_worker.py"
     python = worker_python(af)
     if python is None:
@@ -293,6 +293,7 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: 
             "new_chat": bool(new_chat),
             "retries": int(retries or 0),
             "validate": validate if isinstance(validate, str) else ("image" if validate else ""),
+            "model": str(model or ""),
         }), encoding="utf-8")
         env = os.environ.copy()
         site = af / ".venv" / "Lib" / "site-packages"
@@ -392,7 +393,7 @@ def gemini_api_edit(prompt: str, image_data_url: str | None, timeout: float | No
 
 def banana_edit(prompt: str, image_data_url: str | None = None, timeout: float | None = None,
                 new_chat: bool = False, cancel_event=None, proc_hook=None,
-                retries: int = 0, validate=None) -> dict:
+                retries: int = 0, validate=None, model: str | None = None) -> dict:
     mode, af = resolve_mode()
     if mode == "mock":
         image, text = mock_edit(prompt, bool(image_data_url))
@@ -402,7 +403,7 @@ def banana_edit(prompt: str, image_data_url: str | None = None, timeout: float |
             prompt, image_data_url, af,
             timeout=(timeout if timeout is not None else 600.0),
             new_chat=new_chat, cancel_event=cancel_event, proc_hook=proc_hook,
-            retries=retries, validate=validate,
+            retries=retries, validate=validate, model=model,
         )
     elif mode == "gemini-api":
         image, text = gemini_api_edit(prompt, image_data_url, timeout=timeout)
