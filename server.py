@@ -186,7 +186,8 @@ def _mock_png(w: int = 256, h: int = 256) -> bytes:
 
 
 def mock_edit(prompt: str, has_image: bool) -> tuple[str, str]:
-    if "COLORED SEGMENTATION MASK" in prompt.upper():
+    if ("COLORED SEGMENTATION MASK" in prompt.upper()
+            or "MAKE COLOR MASK OF PARTS MARKED BY DOTS" in prompt.upper()):
         try:
             from io import BytesIO
             from PIL import Image, ImageDraw
@@ -195,6 +196,12 @@ def mock_edit(prompt: str, has_image: bool) -> tuple[str, str]:
                 c = c.lower()
                 if c != "#000000" and c not in colors:
                     colors.append(c)
+            if not colors:
+                try:
+                    import surface_marks  # type: ignore
+                    colors = [str(c).lower() for c in surface_marks.DEFAULT_PALETTE]
+                except Exception:
+                    colors = ["#39ff14", "#00e5ff", "#ff4dd8", "#ffe14d", "#ff5a2a"]
             size = 512
             im = Image.new("RGB", (size, size), (0, 0, 0))
             draw = ImageDraw.Draw(im)
@@ -270,7 +277,8 @@ def _split_cancel(task_id: str) -> dict:
 
 def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: float = 600.0,
                     new_chat: bool = False, cancel_event=None, proc_hook=None,
-                    retries: int = 0, validate=None, model: str | None = None) -> tuple[str, str]:
+                    retries: int = 0, validate=None, model: str | None = None,
+                    skill: str | None = None) -> tuple[str, str]:
     worker = ROOT / "banana_worker.py"
     python = worker_python(af)
     if python is None:
@@ -294,6 +302,7 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: 
             "retries": int(retries or 0),
             "validate": validate if isinstance(validate, str) else ("image" if validate else ""),
             "model": str(model or ""),
+            "skill": str(skill or ""),
         }), encoding="utf-8")
         env = os.environ.copy()
         site = af / ".venv" / "Lib" / "site-packages"
@@ -393,7 +402,8 @@ def gemini_api_edit(prompt: str, image_data_url: str | None, timeout: float | No
 
 def banana_edit(prompt: str, image_data_url: str | None = None, timeout: float | None = None,
                 new_chat: bool = False, cancel_event=None, proc_hook=None,
-                retries: int = 0, validate=None, model: str | None = None) -> dict:
+                retries: int = 0, validate=None, model: str | None = None,
+                skill: str | None = None) -> dict:
     mode, af = resolve_mode()
     if mode == "mock":
         image, text = mock_edit(prompt, bool(image_data_url))
@@ -403,7 +413,7 @@ def banana_edit(prompt: str, image_data_url: str | None = None, timeout: float |
             prompt, image_data_url, af,
             timeout=(timeout if timeout is not None else 600.0),
             new_chat=new_chat, cancel_event=cancel_event, proc_hook=proc_hook,
-            retries=retries, validate=validate, model=model,
+            retries=retries, validate=validate, model=model, skill=skill,
         )
     elif mode == "gemini-api":
         image, text = gemini_api_edit(prompt, image_data_url, timeout=timeout)
@@ -498,6 +508,7 @@ def _split_request(body: dict) -> dict:
     phase = str(body.get("phase") or "all").strip().lower()
     consume = bool(body.get("consume"))
     consume_reason = str(body.get("consume_reason") or "")
+    command = str(body.get("command") or "").strip() or None
     mask_bbox = body.get("mask_bbox")
     if mask_bbox is not None:
         if not isinstance(mask_bbox, list) or len(mask_bbox) != 4:
@@ -546,6 +557,7 @@ def _split_request(body: dict) -> dict:
             follow_up=follow_up,
             phase=phase, mask_bbox=mask_bbox,
             consume=consume, consume_reason=consume_reason,
+            command=command,
             cancel_event=(cancel_entry["event"] if cancel_entry else None),
             proc_hook=(_proc_hook if cancel_entry else None),
         )

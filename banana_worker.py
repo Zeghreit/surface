@@ -97,10 +97,11 @@ def main() -> int:
         retries = int(req.get("retries") or 0)
         validate = req.get("validate") or None
         model = req.get("model") or None
+        skill = req.get("skill") or None
         res = asyncio.run(gemini.generate(
             req["prompt"], refs=refs, name="banana", new_chat=new_chat, expect=1,
             timeout_ms=(int(timeout_ms) if timeout_ms else None),
-            retries=retries, validate=validate, model=model,
+            retries=retries, validate=validate, model=model, skill=skill,
         ))
         images = res.get("images") or []
         if not images:

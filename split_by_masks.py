@@ -43,7 +43,10 @@ TOOL_NAME = "split_by_masks"
 VERSION = "1.0"
 EXT = "png"
 SPLIT_RETRIES = 3
-NEXT_PART_PROMPT = "next part"
+MASK_PROMPT = "Make color mask of parts marked by dots."
+GO_ON_PROMPT = "go on"
+NEXT_PROMPT = "next"
+SKILL_NAME = "af-slicer"
 MODEL_NAME = "Neon"
 
 
@@ -348,14 +351,15 @@ def _decode_data_url(data_url: str) -> bytes:
 def _generate_with_bridge(prompt: str, overlay_data_url: str | None, timeout_s: float | None = None,
                           new_chat: bool = False, attach: bool = True,
                           cancel_event=None, proc_hook=None,
-                          retries: int = 0, validate=None, model: str | None = None) -> dict:
+                          retries: int = 0, validate=None, model: str | None = None,
+                          skill: str | None = None) -> dict:
     """Call Surface's Banana bridge (server.banana_edit) without duplicating keys/config."""
     import server  # local repo module; lazy import avoids circular import at server startup
     server.load_dotenv()
     res = server.banana_edit(
         prompt, (overlay_data_url if attach else None), timeout=timeout_s,
         new_chat=new_chat, cancel_event=cancel_event, proc_hook=proc_hook,
-        retries=retries, validate=validate, model=model,
+        retries=retries, validate=validate, model=model, skill=skill,
     )
     if not res or not res.get("image"):
         raise RuntimeError("Banana bridge returned no image")
@@ -403,11 +407,12 @@ def _generate_color_mask(base_img: Image.Image, image_name: str, groups: list[di
                          targets: list[dict],
                          out_path: Path, stem: str, part_timeout: float, force: bool,
                          cancel_event=None, proc_hook=None) -> tuple[dict, str]:
-    prompt = build_mask_prompt(image_name, groups, targets)
+    prompt = MASK_PROMPT
     overlay = _overlay_data_url(base_img, groups, None)
     res = _generate_with_bridge(prompt, overlay, part_timeout, new_chat=True, attach=True,
                                 cancel_event=cancel_event, proc_hook=proc_hook,
-                                retries=SPLIT_RETRIES, validate="image", model=MODEL_NAME)
+                                retries=SPLIT_RETRIES, validate="image", model=MODEL_NAME,
+                                skill=SKILL_NAME)
     raw = _decode_data_url(res["image"])
     target = next_target(out_path, stem, "mask", EXT, force)
     mimg = _write_png(raw, target)
@@ -423,7 +428,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                    part_ids=None, timeout_s=None, follow_up: bool | None = None,
                    cancel_event=None, proc_hook=None, phase: str = "all",
                    mask_bbox=None, consume: bool = False,
-                   consume_reason: str = "") -> dict:
+                   consume_reason: str = "", command: str | None = None) -> dict:
     """Generate isolated concept images for marked parts via a colored mask.
 
     New workflow: one fresh chat generates a flat COLORED SEGMENTATION MASK from
@@ -461,8 +466,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
         part_timeout = 240.0
     if part_timeout <= 0:
         part_timeout = 240.0
-    mask_prompt = build_mask_prompt(image_path.name, all_groups, groups,
-                                    style_prompt=style_prompt, extra_prompt=extra_prompt)
+    mask_prompt = MASK_PROMPT
     base_result = {
         "ok": True, "tool": TOOL_NAME, "version": VERSION,
         "image": str(image_path), "out_dir": str(out_path),
@@ -491,7 +495,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             width, height = im.size
         parts = []
         used_targets: set[str] = set()
-        for g in groups:
+        for idx, g in enumerate(groups):
             label = effective_label(g)
             slug = slugify(label, fallback=slugify(g["id"], "part") or "part")
             target = next_target(out_path, stem, slug, EXT, force)
@@ -506,7 +510,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                             break
                         n += 1
             used_targets.add(str(target))
-            prompt = NEXT_PART_PROMPT
+            prompt = command if command else (GO_ON_PROMPT if idx == 0 else NEXT_PROMPT)
             parts.append({
                 "id": g["id"], "label": label, "slug": slug, "color": g["color"],
                 "points": [list(pt) for pt in g["points"]], "prompt": prompt, "images": [],
@@ -534,7 +538,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
     if not use_existing_chat_mask or phase == "mask":
         try:
             mask_result, mode = _generate_color_mask(
-                base_img, image_path.name, all_groups, groups, out_path, stem, part_timeout, force,
+                base_img, image_path.name, groups, groups, out_path, stem, part_timeout, force,
                 cancel_event=cancel_event, proc_hook=proc_hook)
             if mode:
                 modes.add(mode)
@@ -594,7 +598,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                     target_bbox = vals
             except (TypeError, ValueError):
                 target_bbox = None
-        prompt = NEXT_PART_PROMPT
+        cmd = command if command else (GO_ON_PROMPT if idx == 0 else NEXT_PROMPT)
         if target_bbox:
             part_bbox = [int(round(target_bbox[0] * width)), int(round(target_bbox[1] * height)),
                          int(round(target_bbox[2] * width)), int(round(target_bbox[3] * height))]
@@ -603,16 +607,16 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
         part = {
             "id": g["id"], "label": label, "slug": slug, "color": g["color"],
             "points": [list(pt) for pt in g["points"]],
-            "prompt": prompt, "images": [],
+            "prompt": cmd, "images": [],
             "bbox": part_bbox,
             "mask_bbox": target_bbox,
             "target": str(target),
         }
         if consume:
             try:
-                _generate_with_bridge(NEXT_PART_PROMPT, None, part_timeout, new_chat=False, attach=False,
+                _generate_with_bridge(cmd, None, part_timeout, new_chat=False, attach=False,
                                       cancel_event=cancel_event, proc_hook=proc_hook,
-                                      retries=0, validate=None, model=MODEL_NAME)
+                                      retries=0, validate=None, model=MODEL_NAME, skill=SKILL_NAME)
             except Exception as e:  # noqa: BLE001
                 if _cancelled(cancel_event):
                     cancelled = True
@@ -630,9 +634,9 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             continue
         if region and region.get("missing"):
             try:
-                _generate_with_bridge(NEXT_PART_PROMPT, None, part_timeout, new_chat=False, attach=False,
+                _generate_with_bridge(cmd, None, part_timeout, new_chat=False, attach=False,
                                       cancel_event=cancel_event, proc_hook=proc_hook,
-                                      retries=0, validate=None, model=MODEL_NAME)
+                                      retries=0, validate=None, model=MODEL_NAME, skill=SKILL_NAME)
             except Exception:  # noqa: BLE001
                 pass
             msg = f"{g['id']} ({label}): color {g['color']} was not found in the generated color mask"
@@ -642,9 +646,10 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             parts.append(part)
             continue
         try:
-            res = _generate_with_bridge(prompt, None, part_timeout, new_chat=False, attach=False,
+            res = _generate_with_bridge(cmd, None, part_timeout, new_chat=False, attach=False,
                                         cancel_event=cancel_event, proc_hook=proc_hook,
-                                        retries=SPLIT_RETRIES, validate="image", model=MODEL_NAME)
+                                        retries=SPLIT_RETRIES, validate="image", model=MODEL_NAME,
+                                        skill=SKILL_NAME)
             raw = _decode_data_url(res["image"])
             _write_png(raw, target)
             part["images"] = [str(target)]

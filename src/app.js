@@ -2746,6 +2746,7 @@ async function fetchSplit(dryRun, opts = {}) {
   if (opts.maskBbox && opts.maskBbox.length === 4) payload.mask_bbox = opts.maskBbox;
   if (opts.consume) payload.consume = true;
   if (opts.consumeReason) payload.consume_reason = String(opts.consumeReason);
+  if (opts.command) payload.command = String(opts.command);
   const res = await fetch(bridgeUrl('api/split_by_masks'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -3115,6 +3116,7 @@ async function runSplitParts(pending, opts = {}) {
         const part = pending[i];
         const old = opts.redo ? prev.get(part.id) : null;
         const hadImages = !!(old && old.images && old.images.length);
+        const partCommand = i === 0 ? 'go on' : 'next';
         if (part.mask_missing) {
           const msg = `Color ${part.color} was not found in the generated color mask`;
           part._status = 'generating';
@@ -3123,6 +3125,7 @@ async function runSplitParts(pending, opts = {}) {
           try {
             const res = await fetchSplit(false, {
               partIds: [part.id], taskId, followUp: true, consume: true, consumeReason: msg,
+              command: partCommand,
               signal: splitAbort.signal
             });
             if (res && res.cancelled) splitCancelRequested = true;
@@ -3170,7 +3173,7 @@ async function runSplitParts(pending, opts = {}) {
         try {
           res = await fetchSplit(false, {
             partIds: [part.id], taskId, followUp: true,
-            maskBbox: part.mask_bbox || undefined, signal: splitAbort.signal
+            command: partCommand, maskBbox: part.mask_bbox || undefined, signal: splitAbort.signal
           });
           if (res && res.cancelled) {
             if (hadImages) {
