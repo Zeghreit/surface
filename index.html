@@ -4283,6 +4283,9 @@ async function onPaste(ev) {
   if (!hasPlainText && (interestingTypes || (!typing && (!dt || types.length === 0)))) {
     const added = await pasteFromClipboard({ silent: true });
     if (added) { ev.preventDefault(); return; }
+    if (interestingTypes && !clipboard && !typing) {
+      toast('Could not read an image from the clipboard — use the Paste button in Layers and allow clipboard access');
+    }
   }
   // No OS image in the clipboard: paste an in-app copied selection, if any.
   if (clipboard) {
