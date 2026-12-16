@@ -135,6 +135,117 @@ def build_followup_prompt(groups: list[dict], target: dict,
     return "\n".join(lines)
 
 
+def build_mask_prompt(image_name: str, groups: list[dict]) -> str:
+    """First request in a new chat: generate one flat colored segmentation mask."""
+    legend = "\n".join(f"- {g['color']} = {effective_label(g)}" for g in groups)
+    return "\n".join([
+        "You are creating a COLORED SEGMENTATION MASK for the attached reference concept image.",
+        f"Source concept image: {image_name}.",
+        "The colored dots and rings on the reference are seed points; one color = one part.",
+        "LEGEND (color = part label):",
+        legend,
+        "TASK: Produce ONE flat colored mask image aligned exactly with the reference concept. Fill EVERY pixel of each marked part region with that part's legend color.",
+        "The whole part must be covered, not only the seed dots: for example, if a seed sits on the face, fill the entire head region.",
+        "Leave the background and unmarked parts solid black (#000000). Use only the exact legend colors.",
+        "No shading, gradients, texture, outlines, labels, text, marker dots, extra objects or style changes — only flat colored part regions on black.",
+        "Return one mask image with the same composition, shapes and proportions as the reference.",
+    ])
+
+
+def build_mask_part_prompt(image_name: str, groups: list[dict], target: dict,
+                           mask_bbox: list[float] | None = None,
+                           style_prompt: str = "", extra_prompt: str = "") -> str:
+    """Follow-up directive in the same chat: extract a part using the generated mask."""
+    legend = "; ".join(f"{g['color']} = {effective_label(g)}" for g in groups)
+    target_label = effective_label(target)
+    lines = [
+        "Using the reference concept image and the COLORED SEGMENTATION MASK you generated in this same chat, extract ONE part.",
+        f"LEGEND (color = part label): {legend}",
+        f"TARGET PART TO EXTRACT: {target['color']} = {target_label}",
+        "The target part is the ENTIRE region filled with this color in the colored mask (all pixels of that color), not just a marker point and not only a small feature such as the eyes.",
+    ]
+    if mask_bbox and len(mask_bbox) == 4:
+        try:
+            x0, y0, x1, y1 = [float(v) for v in mask_bbox]
+            lines.append(
+                f"The target region in the mask covers approximately x={int(round(x0 * 100))}%–{int(round(x1 * 100))}%, "
+                f"y={int(round(y0 * 100))}%–{int(round(y1 * 100))}% of the frame.")
+        except (TypeError, ValueError):
+            pass
+    lines += [
+        "TASK: Extract ONLY that target part as a single isolated concept asset on a clean, neutral, flat mid-grey background, centered with generous margins.",
+        "Keep the original concept's art style, colors, materials, proportions, silhouette and lighting. Do not include other parts, the rest of the character, environment, scenery or text.",
+        "DO NOT draw the colored mask colors, marker dots, rings, outlines, labels or legend in the result; they are guides only.",
+        "Return one image containing only this isolated part.",
+    ]
+    if style_prompt:
+        lines.append("Style prompt: " + str(style_prompt).strip())
+    if extra_prompt:
+        lines.append("Extra prompt: " + str(extra_prompt).strip())
+    return "\n".join(lines)
+
+
+def analyze_colored_mask(mask_img: Image.Image, groups: list[dict],
+                         src_w: int, src_h: int) -> dict:
+    """Classify mask pixels by legend colors and report coverage/bbox per group."""
+    im = mask_img.convert("RGB")
+    mw, mh = im.size
+    scale = min(1.0, 384.0 / max(1, mw, mh))
+    tw, th = max(1, int(round(mw * scale))), max(1, int(round(mh * scale)))
+    thumb = im.resize((tw, th), Image.BILINEAR) if (tw, th) != (mw, mh) else im
+    colors = []
+    for g in groups:
+        h = g["color"].lstrip("#")
+        colors.append((int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)))
+    stats = [{"count": 0, "minx": tw, "miny": th, "maxx": -1, "maxy": -1} for _ in groups]
+    classified = 0
+    t2 = 115 * 115
+    getter = getattr(thumb, "get_flattened_data", None)
+    data = list(getter()) if getter is not None else list(thumb.getdata())
+    ncol = len(colors)
+    for idx, px in enumerate(data):
+        r, g, b = px[0], px[1], px[2]
+        best = -1
+        bestd = 1 << 30
+        for ci in range(ncol):
+            cr, cg, cb = colors[ci]
+            dr, dg, db = r - cr, g - cg, b - cb
+            d = dr * dr + dg * dg + db * db
+            if d < bestd:
+                bestd = d
+                best = ci
+                if d == 0:
+                    break
+        if best >= 0 and bestd <= t2:
+            classified += 1
+            st = stats[best]
+            x = idx % tw
+            y = idx // tw
+            st["count"] += 1
+            if x < st["minx"]:
+                st["minx"] = x
+            if x > st["maxx"]:
+                st["maxx"] = x
+            if y < st["miny"]:
+                st["miny"] = y
+            if y > st["maxy"]:
+                st["maxy"] = y
+    total = max(1, tw * th)
+    parts = {}
+    for g, st in zip(groups, stats):
+        if st["count"] == 0:
+            parts[g["id"]] = {"pixels": 0, "ratio": 0.0, "missing": True,
+                              "bbox": None, "bbox_pixels": None}
+        else:
+            bbox = [round(st["minx"] / tw, 4), round(st["miny"] / th, 4),
+                    round((st["maxx"] + 1) / tw, 4), round((st["maxy"] + 1) / th, 4)]
+            bpix = [int(round(bbox[0] * src_w)), int(round(bbox[1] * src_h)),
+                    int(round(bbox[2] * src_w)), int(round(bbox[3] * src_h))]
+            parts[g["id"]] = {"pixels": st["count"], "ratio": round(st["count"] / total, 4),
+                              "missing": False, "bbox": bbox, "bbox_pixels": bpix}
+    return {"coverage": round(classified / total, 4), "parts": parts, "analyzed_size": [tw, th]}
+
+
 def make_overlay_image(img: Image.Image, groups: list[dict], target_id: str | None = None) -> Image.Image:
     """Original concept + colored markers (target emphasized) + legend."""
     base = img.convert("RGBA")
@@ -234,29 +345,79 @@ def _generate_with_bridge(prompt: str, overlay_data_url: str | None, timeout_s: 
 
 # ------------------------------------------------------------------- public ---
 
+
+def _cost_for(modes: set, cancelled: bool = False) -> dict:
+    if modes and modes <= {"mock"}:
+        return {"known": True, "credits": 0, "mode": "mock", "note": "mock bridge: no credits"}
+    if cancelled and not modes:
+        return {"known": True, "credits": 0, "mode": "cancelled"}
+    return {
+        "known": False, "credits": None,
+        "mode": ",".join(sorted(modes)) if modes else "unknown",
+        "note": "Gemini Nano Banana via Surface bridge; billing depends on bridge mode (Gemini web subscription or API key).",
+    }
+
+
+def _cancelled(cancel_event) -> bool:
+    return bool(cancel_event is not None and cancel_event.is_set())
+
+
+def _write_png(raw: bytes, target: Path) -> Image.Image:
+    img = Image.open(io.BytesIO(raw))
+    img.load()
+    if img.mode not in ("RGB", "RGBA"):
+        img = img.convert("RGBA")
+    tmp_target = target.with_name(target.name + ".tmp")
+    try:
+        img.save(tmp_target, format="PNG")
+        os.replace(tmp_target, target)
+    finally:
+        try:
+            if tmp_target.exists():
+                tmp_target.unlink()
+        except Exception:
+            pass
+    return img
+
+
+def _generate_color_mask(base_img: Image.Image, image_name: str, groups: list[dict],
+                         out_path: Path, stem: str, part_timeout: float, force: bool,
+                         cancel_event=None, proc_hook=None) -> tuple[dict, str]:
+    prompt = build_mask_prompt(image_name, groups)
+    overlay = _overlay_data_url(base_img, groups, None)
+    res = _generate_with_bridge(prompt, overlay, part_timeout, new_chat=True, attach=True,
+                                cancel_event=cancel_event, proc_hook=proc_hook)
+    raw = _decode_data_url(res["image"])
+    target = next_target(out_path, stem, "mask", EXT, force)
+    mimg = _write_png(raw, target)
+    info = analyze_colored_mask(mimg, groups, base_img.width, base_img.height)
+    mask = {"path": str(target), "width": mimg.width, "height": mimg.height, "prompt": prompt}
+    mask.update(info)
+    return mask, (res.get("mode") or "")
+
+
 def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                    extra_prompt: str = "", model=None, options=None,
                    dry_run: bool = False, force: bool = False,
                    part_ids=None, timeout_s=None, follow_up: bool | None = None,
-                   cancel_event=None, proc_hook=None) -> dict:
-    """Generate one isolated concept image per marks group.
+                   cancel_event=None, proc_hook=None, phase: str = "all",
+                   mask_bbox=None) -> dict:
+    """Generate isolated concept images for marked parts via a colored mask.
 
-    image: path to the source concept image.
-    marks: canonical marks dict, path to marks JSON/sidecar, or None to load
-           <image_stem>.marks.json next to the image.
-    out_dir: output directory; default is the image's directory.
-    dry_run: only build the plan (prompts, bbox, planned targets); no generation/files.
-    force: allow overwriting <stem>_<slug>_01.png; otherwise next free _NN is used.
-    part_ids: optional list of group ids to generate (others stay in the prompt legend).
-    timeout_s: per-part generation timeout (default env SURFACE_SPLIT_PART_TIMEOUT_S or 240 s).
-    follow_up: None = auto (first part starts a fresh chat with the reference upload,
-               later parts continue the same chat with text-only directives; a failed
-               part makes the next part start fresh again); False = force fresh chat
-               with the reference upload; True = continue the current chat (no upload).
-    cancel_event: threading.Event; when set, the current worker is killed by the
-               server and the loop stops without starting further parts.
-    Returns {"ok", "tool", "image", "out_dir", "dry_run", "parts", "errors", "cost", ...}.
+    New workflow: one fresh chat generates a flat COLORED SEGMENTATION MASK from
+    the marks/points; then each part is extracted in a follow-up directive in the
+    SAME chat, guided by the mask region and (when available) its mask bbox.
+    A new chat is created once per generation request; a failed part does not
+    start another chat.
+
+    phase: "all" (default) = mask + parts, "mask" = mask only, "parts" = parts
+           only (follow_up=True expects the mask already generated in the chat;
+           follow_up False/None generates a fresh mask in a new chat first).
+    mask_bbox: optional normalized [x0,y0,x1,y1] mask region for a single target.
     """
+    phase = str(phase or "all").strip().lower()
+    if phase not in ("all", "mask", "parts"):
+        raise ValueError("phase must be 'all', 'mask' or 'parts'")
     image_path = Path(image).expanduser().resolve()
     if not image_path.exists():
         raise FileNotFoundError(f"image not found: {image_path}")
@@ -278,12 +439,14 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
         part_timeout = 240.0
     if part_timeout <= 0:
         part_timeout = 240.0
+    mask_prompt = build_mask_prompt(image_path.name, all_groups)
     base_result = {
         "ok": True, "tool": TOOL_NAME, "version": VERSION,
         "image": str(image_path), "out_dir": str(out_path),
         "dry_run": bool(dry_run), "force": bool(force),
         "part_timeout_s": part_timeout,
-        "cancelled": False,
+        "cancelled": False, "phase": phase,
+        "mask_prompt": mask_prompt, "mask": None,
         "parts": [], "errors": [], "options": options or {}, "model": model,
     }
     if part_ids and not groups:
@@ -298,8 +461,42 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
         base_result.update({"ok": False, "cancelled": True, "errors": ["cancelled"],
                             "cost": {"known": True, "credits": 0, "mode": "cancelled"}})
         return base_result
-    if not dry_run:
-        out_path.mkdir(parents=True, exist_ok=True)
+
+    stem = image_path.stem
+    if dry_run:
+        with Image.open(image_path) as im:
+            width, height = im.size
+        parts = []
+        used_targets: set[str] = set()
+        for g in groups:
+            label = effective_label(g)
+            slug = slugify(label, fallback=slugify(g["id"], "part") or "part")
+            target = next_target(out_path, stem, slug, EXT, force)
+            if str(target) in used_targets:
+                target = next_target(out_path, stem, slug, EXT, False)
+                while str(target) in used_targets:
+                    n = 2
+                    while True:
+                        cand = out_path / f"{stem}_{slug}_{n:02d}.{EXT}"
+                        if str(cand) not in used_targets and not cand.exists():
+                            target = cand
+                            break
+                        n += 1
+            used_targets.add(str(target))
+            prompt = build_mask_part_prompt(image_path.name, all_groups, g, mask_bbox=mask_bbox,
+                                            style_prompt=style_prompt, extra_prompt=extra_prompt)
+            parts.append({
+                "id": g["id"], "label": label, "slug": slug, "color": g["color"],
+                "points": [list(pt) for pt in g["points"]], "prompt": prompt, "images": [],
+                "bbox": bbox_for_points(g["points"], width, height), "target": str(target),
+            })
+        base_result.update({
+            "ok": True, "parts": parts, "errors": [],
+            "cost": {"known": True, "credits": 0, "mode": "dry_run", "note": "dry run: no generation"},
+        })
+        return base_result
+
+    out_path.mkdir(parents=True, exist_ok=True)
     with Image.open(image_path) as im:
         im.load()
         width, height = im.size
@@ -307,30 +504,51 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
     parts = []
     errors = []
     modes: set[str] = set()
-    used_targets: set[str] = set()
-    stem = image_path.stem
-    need_new_chat = True
-    shared_overlay: str | None = None
     cancelled = False
+    mask_result = None
+    use_existing_chat_mask = (follow_up is True)
+
+    # ---- mask generation (first request in a new chat) -------------------
+    if not use_existing_chat_mask or phase == "mask":
+        try:
+            mask_result, mode = _generate_color_mask(
+                base_img, image_path.name, all_groups, out_path, stem, part_timeout, force,
+                cancel_event=cancel_event, proc_hook=proc_hook)
+            if mode:
+                modes.add(mode)
+        except Exception as e:  # noqa: BLE001
+            if _cancelled(cancel_event):
+                cancelled = True
+                errors.append("mask: cancelled")
+            else:
+                errors.append(f"mask: {type(e).__name__}: {e}")
+            base_result.update({"ok": False, "cancelled": cancelled, "parts": [],
+                                "errors": errors, "mask": mask_result,
+                                "cost": _cost_for(modes, cancelled)})
+            return base_result
+        coverage = float((mask_result or {}).get("coverage") or 0.0)
+        found_any = any(not r.get("missing") for r in ((mask_result or {}).get("parts") or {}).values())
+        if coverage < 0.002 or not found_any:
+            errors.append("color mask has no recognizable legend colors")
+            base_result.update({"ok": False, "cancelled": False, "parts": [], "errors": errors,
+                                "mask": mask_result, "cost": _cost_for(modes, False)})
+            return base_result
+        if phase == "mask":
+            base_result.update({"ok": True, "cancelled": False, "parts": [],
+                                "errors": [], "mask": mask_result,
+                                "cost": _cost_for(modes, False)})
+            return base_result
+
+    # ---- parts: follow-up directives in the same chat --------------------
+    used_targets = set()
     for idx, g in enumerate(groups):
-        if not dry_run and cancel_event is not None and cancel_event.is_set():
+        if _cancelled(cancel_event):
             cancelled = True
             break
         label = effective_label(g)
         slug = slugify(label, fallback=slugify(g["id"], "part") or "part")
-        if dry_run:
-            fresh = (idx == 0) if follow_up is None else (not follow_up)
-        elif follow_up is None:
-            fresh = need_new_chat
-        else:
-            fresh = not follow_up
-        if fresh:
-            prompt = build_part_prompt(image_path.name, all_groups, g, style_prompt, extra_prompt)
-        else:
-            prompt = build_followup_prompt(all_groups, g, style_prompt, extra_prompt)
         target = next_target(out_path, stem, slug, EXT, force)
         if str(target) in used_targets:
-            # force must never make two parts of the same run overwrite each other
             target = next_target(out_path, stem, slug, EXT, False)
             while str(target) in used_targets:
                 n = 2
@@ -341,78 +559,71 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                         break
                     n += 1
         used_targets.add(str(target))
+        region = None
+        if mask_result:
+            region = (mask_result.get("parts") or {}).get(g["id"])
+        target_bbox = None
+        if region and region.get("bbox"):
+            target_bbox = region["bbox"]
+        elif mask_bbox is not None and len(groups) == 1:
+            try:
+                vals = [float(v) for v in mask_bbox]
+                if len(vals) == 4:
+                    target_bbox = vals
+            except (TypeError, ValueError):
+                target_bbox = None
+        prompt = build_mask_part_prompt(image_path.name, all_groups, g, mask_bbox=target_bbox,
+                                        style_prompt=style_prompt, extra_prompt=extra_prompt)
+        if target_bbox:
+            part_bbox = [int(round(target_bbox[0] * width)), int(round(target_bbox[1] * height)),
+                         int(round(target_bbox[2] * width)), int(round(target_bbox[3] * height))]
+        else:
+            part_bbox = bbox_for_points(g["points"], width, height)
         part = {
             "id": g["id"], "label": label, "slug": slug, "color": g["color"],
             "points": [list(pt) for pt in g["points"]],
-            "prompt": prompt, "images": [], "bbox": bbox_for_points(g["points"], width, height),
+            "prompt": prompt, "images": [],
+            "bbox": part_bbox,
+            "mask_bbox": target_bbox,
             "target": str(target),
         }
-        if dry_run:
+        if region and region.get("missing"):
+            msg = f"{g['id']} ({label}): color {g['color']} was not found in the generated color mask"
+            errors.append(msg)
+            part["error"] = msg
+            part["images"] = []
             parts.append(part)
             continue
         try:
-            overlay = None
-            if fresh:
-                if shared_overlay is None:
-                    shared_overlay = _overlay_data_url(base_img, all_groups, None)
-                overlay = shared_overlay
-            gen = _generate_with_bridge(
-                prompt, overlay, part_timeout,
-                new_chat=fresh, attach=fresh,
-                cancel_event=cancel_event, proc_hook=proc_hook,
-            )
-            raw = _decode_data_url(gen["image"])
-            out_img = Image.open(io.BytesIO(raw))
-            out_img.load()
-            if out_img.mode not in ("RGB", "RGBA"):
-                out_img = out_img.convert("RGBA")
-            tmp_target = target.with_name(target.name + ".tmp")
-            try:
-                out_img.save(tmp_target, format="PNG")
-                os.replace(tmp_target, target)
-            finally:
-                try:
-                    if tmp_target.exists():
-                        tmp_target.unlink()
-                except Exception:
-                    pass
+            res = _generate_with_bridge(prompt, None, part_timeout, new_chat=False, attach=False,
+                                        cancel_event=cancel_event, proc_hook=proc_hook)
+            raw = _decode_data_url(res["image"])
+            _write_png(raw, target)
             part["images"] = [str(target)]
-            part["mode"] = gen.get("mode") or ""
+            part["mode"] = res.get("mode") or ""
             if part["mode"]:
                 modes.add(part["mode"])
-            if follow_up is None:
-                need_new_chat = False
-        except Exception as e:  # one part failure must not lose the others
-            if cancel_event is not None and cancel_event.is_set():
+        except Exception as e:  # noqa: BLE001
+            if _cancelled(cancel_event):
+                cancelled = True
                 part["error"] = "Cancelled"
                 part["images"] = []
                 errors.append(f"{g['id']} ({label}): cancelled")
                 parts.append(part)
-                cancelled = True
                 break
             msg = f"{g['id']} ({label}): {type(e).__name__}: {e}"
             errors.append(msg)
             part["error"] = str(e)[:1000]
             part["images"] = []
-            if follow_up is None:
-                need_new_chat = True
+            parts.append(part)
+            continue
         parts.append(part)
-    if dry_run:
-        cost = {"known": True, "credits": 0, "mode": "dry_run", "note": "dry run: no generation"}
-    elif modes and modes <= {"mock"}:
-        cost = {"known": True, "credits": 0, "mode": "mock", "note": "mock bridge: no credits"}
-    else:
-        cost = {
-            "known": False, "credits": None,
-            "mode": ",".join(sorted(modes)) if modes else "unknown",
-            "note": "Gemini Nano Banana via Surface bridge; billing depends on bridge mode (Gemini web subscription or API key).",
-        }
-    base_result.update({"ok": (not errors) and (not cancelled), "cancelled": cancelled,
-                        "parts": parts, "errors": errors, "cost": cost})
+    base_result.update({
+        "ok": (not errors) and (not cancelled), "cancelled": cancelled,
+        "parts": parts, "errors": errors, "mask": mask_result,
+        "cost": _cost_for(modes, cancelled),
+    })
     return base_result
-
-
-# ---------------------------------------------------------------------- CLI ---
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Surface split_by_masks: one isolated concept per marked part")

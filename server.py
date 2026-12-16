@@ -186,6 +186,30 @@ def _mock_png(w: int = 256, h: int = 256) -> bytes:
 
 
 def mock_edit(prompt: str, has_image: bool) -> tuple[str, str]:
+    if "COLORED SEGMENTATION MASK" in prompt.upper():
+        try:
+            from io import BytesIO
+            from PIL import Image, ImageDraw
+            colors = []
+            for c in re.findall(r"#[0-9a-fA-F]{6}", prompt):
+                c = c.lower()
+                if c != "#000000" and c not in colors:
+                    colors.append(c)
+            size = 512
+            im = Image.new("RGB", (size, size), (0, 0, 0))
+            draw = ImageDraw.Draw(im)
+            if colors:
+                n = len(colors)
+                x0, x1 = 32, size - 32
+                y0, y1 = 32, size - 32
+                step = (x1 - x0) / n
+                for i, c in enumerate(colors):
+                    draw.rectangle([int(x0 + i * step), y0, int(x0 + (i + 1) * step) - 1, y1], fill=c)
+            buf = BytesIO()
+            im.save(buf, format="PNG")
+            return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"), "mock color mask"
+        except Exception:
+            pass
     png = _mock_png()
     return "data:image/png;base64," + base64.b64encode(png).decode("ascii"), f"mock edit: {prompt[:120]}"
 
@@ -465,6 +489,12 @@ def _split_request(body: dict) -> dict:
     task_id = str(body.get("task_id") or "").strip()
     follow_up = body.get("follow_up")
     follow_up = None if follow_up is None else bool(follow_up)
+    phase = str(body.get("phase") or "all").strip().lower()
+    mask_bbox = body.get("mask_bbox")
+    if mask_bbox is not None:
+        if not isinstance(mask_bbox, list) or len(mask_bbox) != 4:
+            raise ValueError("mask_bbox must be [x0,y0,x1,y1]")
+        mask_bbox = [float(v) for v in mask_bbox]
     cancel_entry = _split_cancel_register(task_id) if task_id else None
 
     def _proc_hook(proc):
@@ -506,6 +536,7 @@ def _split_request(body: dict) -> dict:
             dry_run=dry_run, force=bool(body.get("force")),
             part_ids=part_ids, timeout_s=timeout_s,
             follow_up=follow_up,
+            phase=phase, mask_bbox=mask_bbox,
             cancel_event=(cancel_entry["event"] if cancel_entry else None),
             proc_hook=(_proc_hook if cancel_entry else None),
         )
@@ -516,6 +547,7 @@ def _split_request(body: dict) -> dict:
                 log_entry = {
                     "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
                     "image": img_path.name,
+                    "phase": phase,
                     "part_ids": part_ids,
                     "follow_up": follow_up,
                     "ok": result.get("ok"),
@@ -532,6 +564,13 @@ def _split_request(body: dict) -> dict:
             except Exception:
                 pass
         if want_data:
+            mask_info = result.get("mask")
+            if isinstance(mask_info, dict) and mask_info.get("path"):
+                try:
+                    raw = Path(mask_info["path"]).read_bytes()
+                    mask_info["data_url"] = "data:image/png;base64," + base64.b64encode(raw).decode("ascii")
+                except Exception:
+                    pass
             for part in result.get("parts") or []:
                 data_urls = []
                 for p in part.get("images") or []:

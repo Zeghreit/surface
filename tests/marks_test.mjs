@@ -272,11 +272,11 @@ async function main() {
     // split dialog dry-run then mock generation
     try { fs.rmSync(outDir, { recursive: true, force: true }); } catch { /* ignore */ }
     await clickSel('#marksSplitBtn2');
-    await waitFor("!document.getElementById('modal-split').hidden && document.querySelectorAll('#splitPlan .split-part').length === 2", 12000);
-    check('split UI: plan shows one part per group (dry run)', await st("document.querySelectorAll('#splitPlan .split-part').length === 2 && document.getElementById('splitMsg').textContent.includes('planned')"));
+    await waitFor("!document.getElementById('modal-split').hidden && document.querySelectorAll('#splitPlan .split-part:not(.split-mask)').length === 2 && Boolean(document.querySelector('#splitPlan .split-mask'))", 12000);
+    check('split UI: plan shows one part per group (dry run) and a pending color-mask row', await st("document.querySelectorAll('#splitPlan .split-part:not(.split-mask)').length === 2 && document.querySelectorAll('#splitPlan .split-mask.pending').length === 1 && document.getElementById('splitMsg').textContent.includes('planned')"));
     check('split UI: dry run created no files before confirmation', !fs.existsSync(outDir));
-    const planText = await ev("Array.from(document.querySelectorAll('#splitPlan .split-part pre')).map(p=>p.textContent).join('\\n')");
-    check('split UI: prompts include legend/target and no-marker instruction', planText.includes('LEGEND') && planText.includes('#39ff14 = head') && planText.includes('TARGET PART TO EXTRACT') && planText.toLowerCase().includes('do not draw'), planText.slice(0, 120));
+    const planText = await ev("Array.from(document.querySelectorAll('#splitPlan .split-part:not(.split-mask) pre')).map(p=>p.textContent).join('\\n')");
+    check('split UI: prompts are mask-guided and include legend/target and no-marker instruction', planText.includes('COLORED SEGMENTATION MASK') && planText.includes('LEGEND') && planText.includes('#39ff14 = head') && planText.includes('TARGET PART TO EXTRACT') && planText.toLowerCase().includes('do not draw'), planText.slice(0, 120));
     check('split UI: Generate button enabled after plan', await st("!document.getElementById('splitGenerate').disabled"));
     await screenshot(cdp, path.join(ROOT, 'artifacts', 'surface_split_dialog.png'));
     // Simulate one part failing so the per-part Retry button is exercised.
@@ -290,7 +290,7 @@ async function main() {
         if (url.includes('api/split_by_masks') && opts && typeof opts.body === 'string') {
           let body = null;
           try { body = JSON.parse(opts.body); } catch (err) { body = null; }
-          if (body && Array.isArray(body.part_ids)) window.__splitBodies.push({ part_ids: body.part_ids, follow_up: body.follow_up, task_id: body.task_id });
+          if (body) window.__splitBodies.push({ phase: body.phase, part_ids: body.part_ids, follow_up: body.follow_up, task_id: body.task_id, mask_bbox: body.mask_bbox });
           if (body && Array.isArray(body.part_ids) && body.part_ids.includes('g2') && window.__failTorsoOnce) {
             window.__failTorsoOnce = false;
             return new Response(JSON.stringify({ ok: false, error: 'simulated part failure' }), { status: 500, headers: { 'Content-Type': 'application/json' } });
@@ -301,26 +301,37 @@ async function main() {
       return true;
     })()`);
     await clickSel('#splitGenerate');
-    await waitFor("document.querySelectorAll('#splitPlan .split-part .thumb img').length === 1 && Boolean(document.querySelector('#splitPlan .split-part.error .split-retry')) && document.getElementById('splitMsg').textContent.includes('failed')", 20000);
+    await waitFor("document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .thumb img').length === 1 && Boolean(document.querySelector('#splitPlan .split-part:not(.split-mask).error .split-retry')) && document.querySelector('#splitPlan .split-mask.done') && document.getElementById('splitMsg').textContent.includes('failed')", 20000);
     await sleep(150);
-    check('split UI: failed part gets its own Retry button, first part kept', await st("document.querySelectorAll('#splitPlan .split-part .thumb img').length === 1 && document.querySelectorAll('#splitPlan .split-part .split-retry').length === 1 && document.querySelector('#splitPlan .split-part.error').textContent.includes('simulated part failure') && document.getElementById('splitGenerate').textContent === 'Retry failed parts'"));
+    check('split UI: failed part gets its own Retry button, first part kept and color mask shown', await st("document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .thumb img').length === 1 && document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .split-retry').length === 1 && document.querySelector('#splitPlan .split-part:not(.split-mask).error').textContent.includes('simulated part failure') && document.getElementById('splitGenerate').textContent === 'Retry failed parts' && Boolean(document.querySelector('#splitPlan .split-mask.done .thumb img'))"));
     const bodies1 = await st('window.__splitBodies');
-    check('split UI: first part sends follow_up=false (fresh chat), next part follow_up=true in the same task', bodies1.length === 2 && bodies1[0].follow_up === false && bodies1[1].follow_up === true && !!bodies1[0].task_id && bodies1[0].task_id === bodies1[1].task_id, JSON.stringify(bodies1));
-    check('split UI: part Retry button is enabled after the run', await st("!document.querySelector('#splitPlan .split-part .split-retry').disabled"));
+    check('split UI: one new chat per run — mask request first, then all parts follow_up=true in the same task', bodies1.length === 3 && bodies1[0].phase === 'mask' && bodies1[0].part_ids === undefined && bodies1[1].part_ids[0] === 'g1' && bodies1[1].follow_up === true && bodies1[2].part_ids[0] === 'g2' && bodies1[2].follow_up === true && bodies1.every(b => b.task_id === bodies1[0].task_id && !!b.task_id), JSON.stringify(bodies1));
+    check('split UI: part Retry button is enabled after the run', await st("!document.querySelector('#splitPlan .split-part:not(.split-mask) .split-retry').disabled"));
     await screenshot(cdp, path.join(ROOT, 'artifacts', 'surface_split_retry.png'));
     await clickSel('#splitPlan .split-part .split-retry');
-    await waitFor("document.querySelectorAll('#splitPlan .split-part .thumb img').length === 2 && document.getElementById('splitMsg').textContent.includes('Generated') && document.querySelectorAll('#splitPlan .split-part .split-retry').length === 0", 20000);
+    await waitFor("document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .thumb img').length === 2 && document.getElementById('splitMsg').textContent.includes('Generated') && document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .split-retry').length === 0 && document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .split-redo').length === 2", 20000);
     await sleep(200);
-    await ev("(() => { if (window.__origFetch) { window.fetch = window.__origFetch; window.__origFetch = null; } return true; })()");
     const bodies2 = await st('window.__splitBodies');
-    check('split UI: per-part Retry starts a fresh chat (follow_up=false) with a new task id', bodies2.length === 3 && bodies2[2].follow_up === false && bodies2[2].part_ids.length === 1 && bodies2[2].part_ids[0] === 'g2' && bodies2[2].task_id !== bodies1[0].task_id, JSON.stringify(bodies2));
+    check('split UI: per-part Retry starts a new request (new chat + fresh mask) with a new task id', bodies2.length === 5 && bodies2[3].phase === 'mask' && bodies2[3].task_id !== bodies1[0].task_id && bodies2[4].part_ids.length === 1 && bodies2[4].part_ids[0] === 'g2' && bodies2[4].follow_up === true && bodies2[4].task_id === bodies2[3].task_id, JSON.stringify(bodies2.map(b => ({ phase: b.phase, part_ids: b.part_ids, follow_up: b.follow_up }))));
     check('split UI: mock generation produced two files', fs.existsSync(path.join(outDir, `${stem}_head_01.png`)) && fs.existsSync(path.join(outDir, `${stem}_torso_01.png`)), fs.readdirSync(outDir).join(','));
+    check('split UI: generated parts have a Redo button', await st("document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .split-redo').length === 2 && document.querySelector('#splitPlan .split-part:not(.split-mask) .split-redo').textContent === 'Redo'"));
+    check('split UI: part prompt sent with a mask bbox from the generated mask', bodies2[4].mask_bbox && bodies2[4].mask_bbox.length === 4, JSON.stringify(bodies2[4].mask_bbox));
+    // Redo a generated part: new chat + fresh mask, part follow-up, new _02 file.
+    await clickSel('#splitPlan .split-part:not(.split-mask) .split-redo');
+    await waitFor("window.__splitBodies && window.__splitBodies.length >= 7 && !document.getElementById('splitGenerate').classList.contains('busy') && document.getElementById('splitMsg').textContent.includes('Generated')", 20000);
+    await sleep(250);
+    const bodies3 = await st('window.__splitBodies');
+    check('split UI: Redo sends a new request (mask + only that part follow_up=true) and writes _02',
+      bodies3.length >= 7 && bodies3[5].phase === 'mask' && bodies3[6].part_ids.length === 1 && bodies3[6].part_ids[0] === 'g1' && bodies3[6].follow_up === true && bodies3[6].task_id === bodies3[5].task_id && bodies3[5].task_id !== bodies2[3].task_id && fs.existsSync(path.join(outDir, `${stem}_head_02.png`)),
+      JSON.stringify(bodies3.map(b => ({ phase: b.phase, part_ids: b.part_ids, follow_up: b.follow_up })).slice(5)));
+    check('split UI: Redo keeps both part thumbnails and enables Redo again', await st("document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .thumb img').length === 2 && document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .split-redo').length === 2 && !document.querySelector('#splitPlan .split-part:not(.split-mask) .split-redo').disabled"));
+    await ev("(() => { if (window.__origFetch) { window.fetch = window.__origFetch; window.__origFetch = null; } return true; })()");
     const genPix = await st("(() => { const c = Surface.flattenToCanvas(true); const d = c.getContext('2d').getImageData(130, 110, 1, 1).data; return [d[0],d[1],d[2]]; })()");
     check('split UI: canvas/export unchanged after split', pixelEq(genPix, [40, 50, 70]), String(genPix));
 
     // Cancel actually hits /api/split_cancel with the active task id and stops the queue.
     await clickSel('#splitRefresh');
-    await waitFor("document.querySelectorAll('#splitPlan .split-part .split-retry').length === 0 && document.getElementById('splitGenerate').textContent === 'Generate parts' && !document.getElementById('splitGenerate').disabled", 12000);
+    await waitFor("document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .split-retry').length === 0 && document.getElementById('splitGenerate').textContent === 'Generate parts' && !document.getElementById('splitGenerate').disabled", 12000);
     await ev(`(() => {
       window.__cancelSeen = null;
       window.__cancelHeld = true;

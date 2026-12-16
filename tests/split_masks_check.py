@@ -99,16 +99,20 @@ def main() -> int:
         targets = [Path(p["target"]).name for p in dry["parts"]]
         check("dry_run: deterministic target names",
               targets == ["concept_head_01.png", "concept_pavel_01.png", "concept_ff4dd8_01.png"], str(targets))
-        check("dry_run: first prompt is the initial one, later prompts are next-part directives",
-              dry["parts"][0]["prompt"].startswith("You are preparing") and
-              all(p["prompt"].startswith("Continue in the same chat") for p in dry["parts"][1:]) and
+        check("dry_run: mask prompt + mask-guided part prompts for every part",
+              dry["mask_prompt"].startswith("You are creating a COLORED SEGMENTATION MASK") and
+              all(p["prompt"].startswith("Using the reference concept image and the COLORED SEGMENTATION MASK")
+                  for p in dry["parts"]) and
               all(p["images"] == [] and len(p["bbox"]) == 4 for p in dry["parts"]))
         p0 = dry["parts"][0]
         check("prompt: legend, target and no-marker instruction",
-              "LEGEND (color = part label):" in p0["prompt"] and "- #39ff14 = head" in p0["prompt"] and
-              "- #00e5ff = Павел" in p0["prompt"] and "TARGET PART TO EXTRACT: #39ff14 = head" in p0["prompt"] and
-              "DO NOT draw any colored dots" in p0["prompt"] and "Style prompt: dark fantasy" in p0["prompt"] and
+              "LEGEND (color = part label):" in p0["prompt"] and "#39ff14 = head" in p0["prompt"] and
+              "#00e5ff = Павел" in p0["prompt"] and "TARGET PART TO EXTRACT: #39ff14 = head" in p0["prompt"] and
+              "DO NOT draw" in p0["prompt"] and "Style prompt: dark fantasy" in p0["prompt"] and
               "Extra prompt: no base" in p0["prompt"])
+        check("prompt: mask prompt lists the full legend and covers the whole part, not just dots",
+              "COLORED SEGMENTATION MASK" in dry["mask_prompt"] and "#39ff14 = head" in dry["mask_prompt"] and
+              "The whole part must be covered" in dry["mask_prompt"])
         check("dry_run: cost known 0 credits (dry_run)", dry["cost"]["known"] is True and dry["cost"]["credits"] == 0 and dry["cost"]["mode"] == "dry_run")
 
         # overlay reference
@@ -147,19 +151,43 @@ def main() -> int:
         finally:
             split_by_masks._generate_with_bridge = orig_spy
         check("multi-turn: first part opens a fresh chat and uploads the reference once",
-              mt["ok"] and len(calls) == 3 and calls[0]["new_chat"] is True and calls[0]["attach"] is True and
-              calls[0]["has_overlay"] is True and calls[0]["prompt"].startswith("You are preparing"), str(calls))
-        check("multi-turn: next parts continue in the same chat with no image and next-part directive",
+              mt["ok"] and mt.get("mask") and Path(mt["mask"]["path"]).exists() and len(calls) == 4 and
+              calls[0]["new_chat"] is True and calls[0]["attach"] is True and
+              calls[0]["has_overlay"] is True and calls[0]["prompt"].startswith("You are creating a COLORED SEGMENTATION MASK"),
+              str([(c["new_chat"], c["attach"], c["prompt"][:32]) for c in calls]))
+        check("multi-turn: all parts are follow-ups in the same chat using the generated mask",
               all(c["new_chat"] is False and c["attach"] is False and c["has_overlay"] is False and
-                  c["prompt"].startswith("Continue in the same chat") and "NEXT PART TO EXTRACT" in c["prompt"]
-                  for c in calls[1:]), str([(c["new_chat"], c["attach"], c["prompt"][:40]) for c in calls[1:]]))
-        follow_dry = split_by_masks.split_by_masks(image, marks=marks_path, dry_run=True, part_ids=["g2"], follow_up=True)
-        fresh_dry = split_by_masks.split_by_masks(image, marks=marks_path, dry_run=True, part_ids=["g2"], follow_up=False)
-        check("follow_up flag: True builds a text-only next-part directive, False builds a fresh-chat prompt",
-              follow_dry["parts"][0]["prompt"].startswith("Continue in the same chat") and
-              "NEXT PART TO EXTRACT: #00e5ff = Павел" in follow_dry["parts"][0]["prompt"] and
-              fresh_dry["parts"][0]["prompt"].startswith("You are preparing") and
-              "TARGET PART TO EXTRACT: #00e5ff = Павел" in fresh_dry["parts"][0]["prompt"])
+                  c["prompt"].startswith("Using the reference concept image and the COLORED SEGMENTATION MASK") and
+                  "TARGET PART TO EXTRACT:" in c["prompt"] for c in calls[1:]),
+              str([(c["new_chat"], c["attach"], c["prompt"][:40]) for c in calls[1:]]))
+
+        # explicit mask phase + mask-guided follow-up (used by the Surface UI per-part loop)
+        mask_only = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "mask_phase", phase="mask")
+        mask_files = sorted(p.name for p in (tmp / "mask_phase").glob("*.png")) if (tmp / "mask_phase").exists() else []
+        check("mask phase: writes only the color mask and reports regions per group",
+              mask_only["ok"] and mask_only["mask"] and Path(mask_only["mask"]["path"]).exists() and
+              mask_only["parts"] == [] and mask_files == ["concept_mask_01.png"] and
+              all(not r["missing"] and r["bbox"] for r in mask_only["mask"]["parts"].values()),
+              json.dumps({"files": mask_files, "mask": mask_only.get("mask")}))
+        follow_calls = []
+        orig_follow = split_by_masks._generate_with_bridge
+        def follow_spy(prompt, overlay, timeout_s=None, **kwargs):
+            follow_calls.append({"prompt": prompt, "has_overlay": overlay is not None,
+                                 "new_chat": kwargs.get("new_chat"), "attach": kwargs.get("attach")})
+            return orig_follow(prompt, overlay, timeout_s, **kwargs)
+        split_by_masks._generate_with_bridge = follow_spy
+        try:
+            follow = split_by_masks.split_by_masks(
+                image, marks=marks_path, out_dir=tmp / "mask_phase", phase="parts", follow_up=True,
+                part_ids=["g2"], mask_bbox=mask_only["mask"]["parts"]["g2"]["bbox"])
+        finally:
+            split_by_masks._generate_with_bridge = orig_follow
+        check("parts phase: uses mask guidance and mask bbox in a text-only same-chat follow-up",
+              follow["ok"] and len(follow_calls) == 1 and follow_calls[0]["new_chat"] is False and
+              follow_calls[0]["attach"] is False and follow_calls[0]["has_overlay"] is False and
+              "COLORED SEGMENTATION MASK" in follow_calls[0]["prompt"] and
+              "TARGET PART TO EXTRACT: #00e5ff = Павел" in follow_calls[0]["prompt"] and
+              "x=" in follow_calls[0]["prompt"], str(follow_calls[0]["prompt"][:400]))
 
         # collision handling (no overwrite without force)
         hashes = {f.name: sha(f) for f in files}
@@ -212,13 +240,14 @@ def main() -> int:
         p_one = one_dry["parts"][0] if one_dry.get("parts") else {}
         check("part_ids: dry_run returns only the selected part, legend keeps all",
               one_dry["ok"] and len(one_dry["parts"]) == 1 and p_one.get("label") == "Павел" and
-              "- #39ff14 = head" in p_one.get("prompt", "") and "- #00e5ff = Павел" in p_one.get("prompt", "") and
+              "#39ff14 = head" in p_one.get("prompt", "") and "#00e5ff = Павел" in p_one.get("prompt", "") and
               one_dry["part_timeout_s"] == 60.0)
         one_gen = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "one",
                                                 part_ids=["g2"], timeout_s=60)
         one_files = sorted(p.name for p in (tmp / "one").glob("*.png")) if (tmp / "one").exists() else []
         check("part_ids: generation writes only the selected part",
-              one_gen["ok"] and len(one_gen["parts"]) == 1 and one_files == ["concept_pavel_01.png"], str(one_files))
+              one_gen["ok"] and len(one_gen["parts"]) == 1 and
+              one_files == ["concept_mask_01.png", "concept_pavel_01.png"], str(one_files))
         bad_ids = split_by_masks.split_by_masks(image, marks=marks_path, dry_run=True, part_ids=["nope"])
         check("part_ids: unknown id -> structured error", bad_ids["ok"] is False and bad_ids["parts"] == [] and bad_ids["errors"])
 
@@ -248,6 +277,8 @@ def main() -> int:
         cancelled_calls = []
         orig_cancel = split_by_masks._generate_with_bridge
         def cancel_first(prompt, overlay, timeout_s=None, **kwargs):
+            if prompt.startswith("You are creating a COLORED SEGMENTATION MASK"):
+                return orig_cancel(prompt, overlay, timeout_s, **kwargs)
             cancelled_calls.append(1)
             ev.set()
             raise RuntimeError("Generation cancelled")
@@ -259,7 +290,8 @@ def main() -> int:
         check("cancel: mid-run cancellation stops after the killed part, no next prompts",
               mid_cancel["cancelled"] is True and mid_cancel["ok"] is False and len(cancelled_calls) == 1 and
               len(mid_cancel["parts"]) == 1 and mid_cancel["parts"][0].get("error") == "Cancelled" and
-              not any(cancel_dir.glob("*.png")), json.dumps({k: mid_cancel.get(k) for k in ("cancelled", "ok", "errors")}))
+              not any(p for p in cancel_dir.glob("*.png") if "_mask_" not in p.name),
+              json.dumps({k: mid_cancel.get(k) for k in ("cancelled", "ok", "errors")}))
         proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         entry = surface_server._split_cancel_register("test-cancel-task")
         with surface_server.SPLIT_CANCELS_LOCK:

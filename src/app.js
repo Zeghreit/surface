@@ -2739,9 +2739,11 @@ async function fetchSplit(dryRun, opts = {}) {
     force: !!els.splitForce.checked,
     want_data: !dryRun
   };
+  if (opts.phase) payload.phase = opts.phase;
   if (opts.partIds && opts.partIds.length) payload.part_ids = opts.partIds;
   if (opts.taskId) payload.task_id = opts.taskId;
   if (opts.followUp !== undefined) payload.follow_up = !!opts.followUp;
+  if (opts.maskBbox && opts.maskBbox.length === 4) payload.mask_bbox = opts.maskBbox;
   const res = await fetch(bridgeUrl('api/split_by_masks'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -2757,8 +2759,59 @@ function renderSplitPlan(data) {
   if (!els.splitPlan) return;
   els.splitPlan.innerHTML = '';
   const parts = (data && data.parts) || [];
-  if (!parts.length) {
+  const hasMaskRow = !!(data && (data.mask || data.maskStatus));
+  if (!parts.length && !hasMaskRow) {
     els.splitPlan.innerHTML = '<div class="note">' + escapeHtml((data && data.errors && data.errors.join('; ')) || 'No parts in plan.') + '</div>';
+    return;
+  }
+  if (hasMaskRow) {
+    const mrow = document.createElement('div');
+    const mst = data.maskStatus || (data.mask ? 'done' : '');
+    mrow.className = 'split-part split-mask' + (mst ? ' ' + mst : '');
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.style.background = '#0b0e12';
+    chip.style.borderColor = '#5d6673';
+    const info = document.createElement('div');
+    info.className = 'info';
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = 'Color mask · generated from marks in the new chat';
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const mbits = [];
+    if (data.maskStatus === 'generating') mbits.push('status: generating mask…');
+    else if (data.maskStatus === 'pending') mbits.push('status: pending');
+    else if (data.maskStatus === 'error') mbits.push('status: error');
+    else if (data.mask) mbits.push('status: done');
+    if (data.mask && data.mask.path) mbits.push('saved: ' + data.mask.path);
+    if (data.mask && data.mask.coverage != null) mbits.push('coverage: ' + Math.round(data.mask.coverage * 100) + '%');
+    if (data.mask && data.mask.parts) {
+      const missing = Object.values(data.mask.parts).filter((r) => r && r.missing).length;
+      mbits.push('regions: ' + (Object.keys(data.mask.parts).length - missing) + '/' + Object.keys(data.mask.parts).length);
+    }
+    if (data.maskError) mbits.push('ERROR: ' + data.maskError);
+    meta.textContent = mbits.join(' · ');
+    info.append(name, meta);
+    mrow.append(chip, info);
+    if (data.mask && data.mask.data_url) {
+      const thumb = document.createElement('div');
+      thumb.className = 'thumb';
+      const img = document.createElement('img');
+      img.src = data.mask.data_url;
+      img.alt = 'Color mask';
+      thumb.appendChild(img);
+      mrow.appendChild(thumb);
+    }
+    els.splitPlan.appendChild(mrow);
+  }
+  if (!parts.length) {
+    if (data && data.errors && data.errors.length) {
+      const err = document.createElement('div');
+      err.className = 'note';
+      err.textContent = 'Errors: ' + data.errors.join(' | ');
+      els.splitPlan.appendChild(err);
+    }
     return;
   }
   const legend = document.createElement('div');
@@ -2790,6 +2843,8 @@ function renderSplitPlan(data) {
     else if (p._status === 'pending') bits.push('status: pending');
     if (p.target) bits.push('target: ' + p.target);
     if (p.bbox) bits.push('bbox: [' + p.bbox.join(', ') + ']');
+    if (p.mask_ratio != null) bits.push('mask: ' + Math.round(p.mask_ratio * 100) + '%');
+    if (p.mask_missing) bits.push('mask: missing color');
     if (p._error) bits.push('ERROR: ' + p._error);
     else if (p.error) bits.push('ERROR: ' + p.error);
     if (p.images && p.images.length) bits.push('saved: ' + p.images.join(', '));
@@ -2802,14 +2857,29 @@ function renderSplitPlan(data) {
     details.append(summary, pre);
     info.append(name, meta, details);
     item.append(chip, info);
-    const failed = p._status === 'error' || (!!p._error && !(p.images && p.images.length));
-    if (failed) {
+    const hasImages = !!(p.images && p.images.length);
+    const failed = p._status === 'error' || (!!p._error && !hasImages);
+    if (hasImages) {
+      const redo = document.createElement('button');
+      redo.type = 'button';
+      redo.className = 'btn tiny split-redo';
+      redo.dataset.partId = p.id;
+      redo.textContent = 'Redo';
+      redo.title = 'Regenerate this part in a new chat (using a fresh color mask)';
+      redo.disabled = splitBusy;
+      redo.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        redoSplitPart(p.id);
+      });
+      item.appendChild(redo);
+    } else if (failed) {
       const retry = document.createElement('button');
       retry.type = 'button';
       retry.className = 'btn tiny signal split-retry';
       retry.dataset.partId = p.id;
       retry.textContent = 'Retry';
-      retry.title = 'Retry this part only';
+      retry.title = 'Retry this part only in a new chat';
       retry.disabled = splitBusy;
       retry.addEventListener('click', (ev) => {
         ev.preventDefault();
@@ -2882,6 +2952,22 @@ function splitGenerateLabel(text) {
   if (els.splitGenerate) els.splitGenerate.textContent = text;
 }
 
+function startSplitTimer(text) {
+  const started = Date.now();
+  const tick = () => {
+    const sec = Math.floor((Date.now() - started) / 1000);
+    els.splitMsg.textContent = `${text} · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  };
+  clearInterval(splitTimer);
+  tick();
+  splitTimer = setInterval(tick, 1000);
+}
+
+function stopSplitTimer() {
+  clearInterval(splitTimer);
+  splitTimer = null;
+}
+
 async function requestSplitPlan() {
   if (splitBusy) return;
   splitBusy = true;
@@ -2895,10 +2981,13 @@ async function requestSplitPlan() {
     captureSplitInput();
     const data = await fetchSplit(true);
     for (const p of (data.parts || [])) { p._status = 'pending'; p._error = ''; }
+    data.mask = null;
+    data.maskStatus = data.mask_prompt ? 'pending' : null;
+    data.maskError = '';
     splitPlanData = data;
     renderSplitPlan(data);
     if (data.ok) {
-      els.splitMsg.textContent = `${data.parts.length} part(s) planned · out: ${data.out_dir}. Confirm with “Generate parts” — this uses the Gemini/banana bridge and may spend quota.`;
+      els.splitMsg.textContent = `${data.parts.length} part(s) planned · out: ${data.out_dir}. Confirm with “Generate parts” — a new chat generates the color mask first, then parts extracted by it (Gemini/banana bridge, may spend quota).`;
       splitGenerateLabel('Generate parts');
       els.splitGenerate.disabled = false;
     } else {
@@ -2917,7 +3006,7 @@ async function requestSplitPlan() {
   }
 }
 
-async function runSplitParts(pending) {
+async function runSplitParts(pending, opts = {}) {
   if (splitBusy) return;
   const data = splitPlanData;
   if (!data || !data.ok) { toast('Plan is not ready'); return; }
@@ -2927,81 +3016,223 @@ async function runSplitParts(pending) {
   splitAbort = new AbortController();
   const taskId = 'split_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
   splitActiveTaskId = taskId;
-  let chatStarted = false;
+  const prev = new Map();
+  if (opts.redo) {
+    for (const p of pending) {
+      prev.set(p.id, {
+        images: [...(p.images || [])],
+        images_data: p.images_data ? [...p.images_data] : undefined,
+        target: p.target, bbox: p.bbox, prompt: p.prompt,
+      });
+    }
+  }
   els.splitGenerate.disabled = true;
   els.splitRefresh.disabled = true;
   els.splitCancel.disabled = false;
   els.splitGenerate.classList.add('busy');
-  splitGenerateLabel('Generating…');
+  splitGenerateLabel(opts.redo ? 'Redoing…' : 'Generating…');
   let doneCount = data.parts.filter((p) => p.images && p.images.length).length;
   const totalParts = data.parts.length;
+  let redoError = '';
   try {
-    for (let i = 0; i < pending.length; i++) {
-      if (splitCancelRequested) break;
-      const part = pending[i];
-      const overall = data.parts.indexOf(part) + 1;
-      part._status = 'generating';
-      part._error = '';
-      renderSplitPlan(data);
-      const started = Date.now();
-      const baseMsg = `Generating part ${overall}/${totalParts}: ${part.label} — Gemini may take 1–4 min per part; results appear as they finish`;
-      const tick = () => {
-        const sec = Math.floor((Date.now() - started) / 1000);
-        els.splitMsg.textContent = `${baseMsg} · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
-      };
-      tick();
-      clearInterval(splitTimer);
-      splitTimer = setInterval(tick, 1000);
-      let res = null;
-      try {
-        res = await fetchSplit(false, {
-          partIds: [part.id], taskId, followUp: chatStarted, signal: splitAbort.signal
-        });
-        if (res && res.cancelled) {
-          part._status = 'cancelled';
-          part._error = 'Cancelled';
-          break;
-        }
-        const got = (res.parts || [])[0];
-        if (got) {
-          const status = (got.images && got.images.length) ? 'done' : 'error';
-          Object.assign(part, got);
-          part._status = status;
-          part._error = got.error || (res.errors || []).join(' | ') || (status === 'error' ? 'Generation failed' : '');
-        } else {
-          part._status = 'error';
-          part._error = (res.errors || ['No part returned']).join(' | ');
-        }
-        if (res.out_dir) data.out_dir = res.out_dir;
-      } catch (err) {
-        if (splitCancelRequested || (err && err.name === 'AbortError')) {
-          part._status = 'cancelled';
-          part._error = 'Cancelled';
-          break;
-        }
-        part._status = 'error';
-        part._error = err && err.message ? err.message : String(err);
-      } finally {
-        clearInterval(splitTimer);
-        splitTimer = null;
+    // ---- phase 1: color mask in a fresh chat (one new chat per request) ----
+    data.mask = null;
+    data.maskStatus = 'generating';
+    data.maskError = '';
+    data.errors = [];
+    for (const p of pending) { p._status = 'pending'; p._error = ''; }
+    renderSplitPlan(data);
+    startSplitTimer('Generating color mask in a new chat — Gemini may take 1–4 min');
+    let maskRes = null;
+    let maskFailure = '';
+    try {
+      maskRes = await fetchSplit(false, { phase: 'mask', taskId, signal: splitAbort.signal });
+      if (maskRes && maskRes.cancelled) maskFailure = 'Cancelled';
+      else if (!maskRes || !maskRes.ok || !maskRes.mask) {
+        maskFailure = ((maskRes && maskRes.errors) || []).join(' | ') || 'Color mask generation failed';
+      } else {
+        data.mask = maskRes.mask;
       }
-      if (part._status === 'done') doneCount++;
-      chatStarted = part._status === 'done';
-      data.errors = data.parts
-        .filter((p) => p._status === 'error')
-        .map((p) => `${p.label}: ${p._error || 'error'}`);
+    } catch (err) {
+      if (splitCancelRequested || (err && err.name === 'AbortError')) maskFailure = 'Cancelled';
+      else maskFailure = err && err.message ? err.message : String(err);
+    } finally {
+      stopSplitTimer();
+    }
+    if (data.mask && !maskFailure) data.maskStatus = 'done';
+    if (data.mask && data.mask.parts) {
+      for (const p of data.parts) {
+        const reg = data.mask.parts[p.id];
+        if (!reg) continue;
+        p.mask_bbox = reg.bbox || null;
+        p.mask_pixels = reg.pixels;
+        p.mask_ratio = reg.ratio;
+        p.mask_missing = !!reg.missing;
+        if (reg.bbox_pixels) p.bbox = reg.bbox_pixels;
+      }
+    }
+    if (maskFailure === 'Cancelled') {
+      splitCancelRequested = true;
+      data.maskStatus = 'error';
+      data.maskError = 'Cancelled';
       renderSplitPlan(data);
+    } else if (maskFailure) {
+      data.maskStatus = 'error';
+      data.maskError = maskFailure;
+      let partialRedoFail = '';
+      for (const p of pending) {
+        const old = opts.redo ? prev.get(p.id) : null;
+        if (old && old.images && old.images.length) {
+          p.images = old.images;
+          p.images_data = old.images_data;
+          p.target = old.target;
+          if (old.bbox) p.bbox = old.bbox;
+          p._status = 'done';
+          p._error = 'Redo failed: ' + maskFailure;
+          partialRedoFail = p._error;
+        } else {
+          p._status = 'error';
+          p._error = 'Color mask failed: ' + maskFailure;
+        }
+      }
+      if (partialRedoFail) redoError = partialRedoFail;
+      data.errors = data.parts.filter((p) => p._status === 'error').map((p) => `${p.label}: ${p._error || 'error'}`);
+      renderSplitPlan(data);
+    } else {
+      // ---- phase 2: parts as follow-ups in the SAME chat ----
+      for (let i = 0; i < pending.length; i++) {
+        if (splitCancelRequested) break;
+        const part = pending[i];
+        const old = opts.redo ? prev.get(part.id) : null;
+        const hadImages = !!(old && old.images && old.images.length);
+        if (part.mask_missing) {
+          const msg = `Color ${part.color} was not found in the generated color mask`;
+          if (hadImages) {
+            part.images = old.images;
+            part.images_data = old.images_data;
+            part.target = old.target;
+            if (old.bbox) part.bbox = old.bbox;
+            part._status = 'done';
+            part._error = 'Redo failed: ' + msg;
+            redoError = part._error;
+          } else {
+            part._status = 'error';
+            part._error = msg;
+          }
+          data.errors = data.parts.filter((p) => p._status === 'error').map((p) => `${p.label}: ${p._error || 'error'}`);
+          renderSplitPlan(data);
+          continue;
+        }
+        part._status = 'generating';
+        part._error = '';
+        renderSplitPlan(data);
+        const overall = data.parts.indexOf(part) + 1;
+        startSplitTimer(`Generating part ${overall}/${totalParts}: ${part.label} — Gemini may take 1–4 min per part in the same chat`);
+        let res = null;
+        try {
+          res = await fetchSplit(false, {
+            partIds: [part.id], taskId, followUp: true,
+            maskBbox: part.mask_bbox || undefined, signal: splitAbort.signal
+          });
+          if (res && res.cancelled) {
+            if (hadImages) {
+              part.images = old.images;
+              part.images_data = old.images_data;
+              part.target = old.target;
+              if (old.bbox) part.bbox = old.bbox;
+              part._status = 'done';
+              part._error = '';
+            } else {
+              part._status = 'cancelled';
+              part._error = 'Cancelled';
+            }
+            break;
+          }
+          const got = (res.parts || [])[0];
+          if (got) {
+            const status = (got.images && got.images.length) ? 'done' : 'error';
+            if (status === 'error' && hadImages) {
+              part.images = old.images;
+              part.images_data = old.images_data;
+              part.target = old.target;
+              if (old.bbox) part.bbox = old.bbox;
+              part._status = 'done';
+              part._error = 'Redo failed: ' + (got.error || (res.errors || []).join(' | ') || 'Generation failed');
+              redoError = part._error;
+            } else {
+              const keepMask = {
+                mask_bbox: part.mask_bbox, mask_pixels: part.mask_pixels,
+                mask_ratio: part.mask_ratio, mask_missing: part.mask_missing
+              };
+              Object.assign(part, got, keepMask);
+              part._status = status;
+              part._error = got.error || (res.errors || []).join(' | ') || (status === 'error' ? 'Generation failed' : '');
+              if (status === 'done') {
+                if (!hadImages) doneCount++;
+                if (hadImages && redoError) redoError = '';
+              }
+            }
+          } else if (hadImages) {
+            part.images = old.images;
+            part.images_data = old.images_data;
+            part.target = old.target;
+            if (old.bbox) part.bbox = old.bbox;
+            part._status = 'done';
+            part._error = 'Redo failed: ' + ((res.errors || ['No part returned']).join(' | '));
+            redoError = part._error;
+          } else {
+            part._status = 'error';
+            part._error = (res.errors || ['No part returned']).join(' | ');
+          }
+          if (res.out_dir) data.out_dir = res.out_dir;
+        } catch (err) {
+          if (splitCancelRequested || (err && err.name === 'AbortError')) {
+            if (hadImages) {
+              part.images = old.images;
+              part.images_data = old.images_data;
+              part.target = old.target;
+              if (old.bbox) part.bbox = old.bbox;
+              part._status = 'done';
+              part._error = '';
+            } else {
+              part._status = 'cancelled';
+              part._error = 'Cancelled';
+            }
+            break;
+          }
+          const msg = err && err.message ? err.message : String(err);
+          if (hadImages) {
+            part.images = old.images;
+            part.images_data = old.images_data;
+            part.target = old.target;
+            if (old.bbox) part.bbox = old.bbox;
+            part._status = 'done';
+            part._error = 'Redo failed: ' + msg;
+            redoError = part._error;
+          } else {
+            part._status = 'error';
+            part._error = msg;
+          }
+        } finally {
+          stopSplitTimer();
+        }
+        data.errors = data.parts.filter((p) => p._status === 'error').map((p) => `${p.label}: ${p._error || 'error'}`);
+        renderSplitPlan(data);
+      }
     }
     const failed = data.parts.filter((p) => !(p.images && p.images.length)).length;
     if (splitCancelRequested) {
       els.splitMsg.textContent = `Cancelled · generated ${doneCount} of ${data.parts.length} part(s).`;
       toast('Split generation cancelled');
+    } else if (failed === 0 && redoError) {
+      els.splitMsg.textContent = 'Redo failed: ' + redoError;
+      toast('Redo failed');
     } else if (failed === 0) {
       els.splitMsg.textContent = `Generated ${doneCount} part(s) · saved to ${data.out_dir}`;
       toast(`Split by masks · ${doneCount} part(s) ready`);
     } else {
       els.splitMsg.textContent = `Generated ${doneCount} part(s), ${failed} failed: ${data.parts
-        .filter((p) => p._status === 'error')
+        .filter((p) => !(p.images && p.images.length))
         .map((p) => `${p.label}: ${p._error || 'error'}`).join(' | ')}`;
       toast('Split by masks finished with errors');
     }
@@ -3009,8 +3240,7 @@ async function runSplitParts(pending) {
     els.splitMsg.textContent = 'Generation failed: ' + (err && err.message ? err.message : String(err));
     toast('Split by masks failed');
   } finally {
-    clearInterval(splitTimer);
-    splitTimer = null;
+    stopSplitTimer();
     splitBusy = false;
     splitAbort = null;
     splitActiveTaskId = '';
@@ -3050,6 +3280,16 @@ async function retrySplitPart(partId) {
   part._error = '';
   renderSplitPlan(data);
   await runSplitParts([part]);
+}
+
+async function redoSplitPart(partId) {
+  if (splitBusy) return;
+  const data = splitPlanData;
+  if (!data || !data.ok) { toast('Plan is not ready'); return; }
+  if (!getMarks()) { toast('Place at least one mark first'); return; }
+  const part = data.parts.find((p) => p.id === partId);
+  if (!part) return;
+  await runSplitParts([part], { redo: true });
 }
 
 /* ------------------------------------------------------------- UI helpers --- */
