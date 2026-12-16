@@ -47,6 +47,25 @@ run.bat
 отдаёт CORS на `/api/*`, так что статическая копия может ходить в локальный мост.
 Совсем без моста Banana будет offline — остальной редактор работает.
 
+## Иконка на рабочем столе
+
+Бренд-иконка Surface лежит в `assets/surface.ico` (16–256 px) и
+`assets/surface.png` (512 px); исходник собирается `scripts/make_surface_icon.py`
+(тёмная плитка со срезанным углом, оранжевая рамка `#ff5230`, лаймовая полоса
+`#d9ff3d` — по фавикону и дизайн-коду Kubik).
+
+`surface.vbs` — тихий лаунчер: запускает `py server.py --no-browser` скрыто (если
+порт 8768 уже занят работающим Surface, лишний процесс просто выходит) и открывает
+`http://127.0.0.1:8768/` в браузере. Ярлык **Surface** на рабочем столе создаётся
+командой:
+
+```bat
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create_desktop_shortcut.ps1
+```
+
+Ярлык запускает `wscript.exe "…\surface.vbs"` с иконкой
+`assets\surface.ico`. Пересобрать иконку: `py scripts\make_surface_icon.py`.
+
 ## Что умеет
 
 - Открыть изображение (кнопка Open, drag&drop, Ctrl+O) — документ получает размер картинки;
@@ -339,6 +358,9 @@ overlay.
 - `src/index.template.html`, `src/surface.css`, `src/app.js` — исходники редактора;
 - `build.py`, `serve.bat`, `run.bat` — сборка и запуск;
 - `server.py`, `banana_worker.py` — локальный сервер и мост Gemini;
+- `surface.vbs`, `assets/surface.ico`, `assets/surface.png`,
+  `scripts/make_surface_icon.py`, `scripts/create_desktop_shortcut.ps1` — тихий
+  лаунчер, бренд-иконка и установка ярлыка на рабочий стол;
 - `surface_marks.py` — канонизация marks v1, slugify, чтение/запись sidecar;
 - `split_by_masks.py` — публичная Python-функция/CLI split_by_masks (Pillow +
   существующий Banana-мост);
