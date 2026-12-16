@@ -22,6 +22,7 @@ from PIL import Image, ImageDraw  # noqa: E402
 import split_by_masks  # noqa: E402
 import surface_marks  # noqa: E402
 import server as surface_server  # noqa: E402
+import banana_worker  # noqa: E402
 
 PASS = 0
 FAIL: list[str] = []
@@ -274,6 +275,13 @@ def main() -> int:
         check("cancel endpoint core: kills the active worker process and sets its event",
               kill_res.get("cancelled") is True and entry["event"].is_set() and proc.poll() is not None,
               json.dumps(kill_res))
+
+        # Playwright Node selection: a broken bundled driver node must be bypassed.
+        os.environ.pop("PLAYWRIGHT_NODEJS_PATH", None)
+        picked_node = banana_worker.ensure_playwright_node(ROOT.parent / "assetforge")
+        check("playwright node: picks a Node that can actually mkdtemp",
+              bool(picked_node) and Path(picked_node).exists() and banana_worker._node_usable(picked_node) and
+              os.environ.get("PLAYWRIGHT_NODEJS_PATH") == picked_node, str(picked_node))
 
         # default marks = sidecar next to image
         auto = split_by_masks.split_by_masks(image, marks=None, out_dir=tmp / "auto", dry_run=True)

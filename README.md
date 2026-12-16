@@ -122,6 +122,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create_desktop_short
 
 Таймаут запроса к Gemini — до 10 минут (AF-провайдер по умолчанию ждёт 5 минут).
 
+`banana_worker.py` перед запуском Playwright выбирает рабочий Node: системный
+`node` (или `SURFACE_NODE_EXE` / `PLAYWRIGHT_NODEJS_PATH`) либо, если его нет,
+копирует встроенный `playwright/driver/node.exe` в
+`%LOCALAPPDATA%\Surface\playwright-node.exe` и использует копию. Это обходит
+`EPERM: mkdtemp ... playwright-artifacts-XXXXXX`, который появляется, если
+встроенный `node.exe` в `.venv` AssetForge получил битые ACL/запреты при
+переносе папок (проверка `_node_usable` реально создаёт и удаляет temp-каталог).
+
 ## Marks: цветная разметка частей
 
 Режим **Marks** (`K` или кнопка с меткой в левом рельсе) кладёт поверх картинки

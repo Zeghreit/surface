@@ -11,9 +11,67 @@ import base64
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+
+def _node_usable(path: str) -> bool:
+    """Playwright's driver needs a Node that can actually create temp dirs."""
+    try:
+        probe = (
+            "const fs=require('fs'),os=require('os'),path=require('path');"
+            "const d=fs.mkdtempSync(path.join(os.tmpdir(),'surface-node-check-'));"
+            "fs.rmdirSync(d);process.stdout.write(process.version)"
+        )
+        r = subprocess.run([path, "-e", probe], capture_output=True, text=True, timeout=10)
+        if r.returncode != 0:
+            return False
+        ver = (r.stdout or "").strip()
+        if not ver.startswith("v"):
+            return False
+        return int(ver[1:].split(".")[0]) >= 18
+    except Exception:
+        return False
+
+
+def ensure_playwright_node(af: Path | None = None) -> str | None:
+    """Pick a working Node for Playwright.
+
+    Playwright bundles its own node.exe under AF's .venv. When that file lives
+    in a folder moved/re-ACLed by another process it can fail every write with
+    EPERM (mkdtemp). The system Node is normally fine; if it is missing we copy
+    the bundled node.exe to a clean LocalAppData location and use that copy.
+    """
+    forced = os.environ.get("PLAYWRIGHT_NODEJS_PATH", "").strip()
+    if forced:
+        return forced
+    candidates = [
+        os.environ.get("SURFACE_NODE_EXE", ""),
+        shutil.which("node") or "",
+        r"D:\Program Files\nodejs\node.exe",
+        r"C:\Program Files\nodejs\node.exe",
+        r"C:\Program Files (x86)\nodejs\node.exe",
+    ]
+    for cand in candidates:
+        if cand and Path(cand).exists() and _node_usable(cand):
+            os.environ["PLAYWRIGHT_NODEJS_PATH"] = cand
+            return cand
+    if af is not None:
+        bundled = af / ".venv" / "Lib" / "site-packages" / "playwright" / "driver" / "node.exe"
+        if bundled.exists():
+            local = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "Surface" / "playwright-node.exe"
+            try:
+                local.parent.mkdir(parents=True, exist_ok=True)
+                if not local.exists() or local.stat().st_size != bundled.stat().st_size:
+                    shutil.copy2(str(bundled), str(local))
+                if _node_usable(str(local)):
+                    os.environ["PLAYWRIGHT_NODEJS_PATH"] = str(local)
+                    return str(local)
+            except Exception:
+                pass
+    return None
 
 
 def main() -> int:
@@ -24,6 +82,7 @@ def main() -> int:
         af = Path(req.get("af_dir") or os.environ["SURFACE_AF_DIR"])
         if str(af) not in sys.path:
             sys.path.insert(0, str(af))
+        ensure_playwright_node(af)
         # Make sure AssetForge's own output directory is not polluted by a
         # Surface prompt edit: its provider saves through out_path().
         import assetforge.config as afcfg  # type: ignore
