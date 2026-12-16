@@ -1,0 +1,324 @@
+// Surface Marks mode + split_by_masks smoke test (Node 24 + Chrome via CDP, no npm).
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import {
+  freePort, waitHttp, launchChrome, openPage, sleep, setFiles,
+  mouseMove, mouseDown, mouseUp, clickAt, dragPath, key, screenshot,
+} from './cdp.mjs';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const CHROME = process.env.CHROME_PATH || 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';
+const PY = process.env.PYTHON || 'py';
+
+function crc32(buf) {
+  let c, crc = 0xffffffff;
+  for (let n = 0; n < buf.length; n++) {
+    c = (crc ^ buf[n]) & 0xff;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crc = (crc >>> 8) ^ c;
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function chunk(type, data) {
+  const len = Buffer.alloc(4); len.writeUInt32BE(data.length, 0);
+  const t = Buffer.from(type, 'ascii');
+  const c = Buffer.alloc(4); c.writeUInt32BE(crc32(Buffer.concat([t, data])), 0);
+  return Buffer.concat([len, t, data, c]);
+}
+function pngBytes(w, h, [r, g, b]) {
+  const rows = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++) {
+    const off = y * (w * 3 + 1);
+    rows[off] = 0;
+    for (let x = 0; x < w; x++) {
+      rows[off + 1 + x * 3] = r;
+      rows[off + 2 + x * 3] = g;
+      rows[off + 3 + x * 3] = b;
+    }
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr), chunk('IDAT', zlib.deflateSync(rows)), chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+async function main() {
+  const port = await freePort();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'surface_marks_'));
+  const logFd = fs.openSync(path.join(tmp, 'server.log'), 'w');
+  const server = spawn(PY, ['server.py', '--port', String(port), '--mock-banana', '--no-browser'], {
+    cwd: ROOT, stdio: ['ignore', logFd, logFd],
+  });
+  let chromeProc = null;
+  let cdp = null;
+  const failures = [];
+  const consoleErrors = [];
+  let passed = 0;
+  const check = (name, cond, detail = '') => {
+    if (cond) { passed++; console.log('ok   ' + name); }
+    else { failures.push(name + (detail ? ': ' + detail : '')); console.log('FAIL ' + name + (detail ? ' — ' + detail : '')); }
+  };
+  const stem = 'marks_demo_' + Date.now();
+  const outDir = path.join(ROOT, 'out', 'split', stem);
+
+  try {
+    await waitHttp(`http://127.0.0.1:${port}/api/health`);
+    const base = `http://127.0.0.1:${port}`;
+    const conceptBuf = pngBytes(400, 300, [40, 50, 70]);
+    const conceptFile = path.join(tmp, 'concept_sidecar.png');
+    fs.writeFileSync(conceptFile, conceptBuf);
+    // --- Python sidecar HTTP endpoints (independent of the browser iframe) ---
+    const sidecarMarks = {
+      version: 1, image: 'concept_sidecar.png', width: 400, height: 300,
+      groups: [{ id: 'g1', color: '#39ff14', label: 'head', points: [[0.25, 0.3333]] }],
+    };
+    let res = await fetch(base + '/api/marks/save', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: conceptFile, marks: sidecarMarks }),
+    });
+    let data = await res.json();
+    const expectedSidecar = path.join(fs.realpathSync(path.dirname(conceptFile)), 'concept_sidecar.marks.json');
+    check('api/marks/save writes sidecar next to image', res.ok && data.ok && fs.existsSync(data.path) &&
+      fs.realpathSync.native(data.path).toLowerCase() === fs.realpathSync.native(expectedSidecar).toLowerCase(),
+      JSON.stringify({ status: res.status, data, expectedSidecar }));
+    res = await fetch(base + '/api/marks/load?image=' + encodeURIComponent(conceptFile));
+    data = await res.json();
+    check('api/marks/load returns canonical marks', res.ok && data.ok && data.marks.groups[0].label === 'head' && data.marks.groups[0].points[0][0] === 0.25, JSON.stringify(data));
+
+    const chrome = await launchChrome(CHROME, path.join(tmp, 'chrome-profile'));
+    chromeProc = chrome.proc;
+    cdp = await openPage(chrome.port, `${base}/`);
+    cdp.on('Runtime.exceptionThrown', (ev) => {
+      consoleErrors.push(ev.exceptionDetails?.exception?.description || ev.exceptionDetails?.text || 'exception');
+    });
+    cdp.on('Runtime.consoleAPICalled', (ev) => {
+      if (ev.type === 'error') consoleErrors.push(ev.args.map((a) => a.value ?? a.description ?? '').join(' '));
+    });
+    await cdp.send('Page.reload');
+    for (let i = 0; i < 100; i++) {
+      try { if (await cdp.eval('Boolean(window.__surfaceReady)')) break; } catch { /* loading */ }
+      await sleep(150);
+    }
+    await sleep(300);
+    const ev = (expr) => cdp.eval(expr);
+    const st = (expr) => cdp.eval(`(${expr})`);
+    const waitFor = async (expr, timeout = 12000) => {
+      const end = Date.now() + timeout;
+      let last;
+      while (Date.now() < end) {
+        try { if (await cdp.eval(`Boolean(${expr})`)) return; } catch (e) { last = e; }
+        await sleep(120);
+      }
+      throw new Error('waitFor timeout: ' + expr + (last ? ' — ' + last.message : ''));
+    };
+    const clickSel = async (sel, index = 0) => {
+      await cdp.eval(`(() => { const els = document.querySelectorAll(${JSON.stringify(sel)}); if (!els[${index}]) throw new Error('missing ' + ${JSON.stringify(sel)}); els[${index}].click(); })()`);
+    };
+    const setValue = async (sel, value, events = ['input', 'change']) => {
+      await cdp.eval(`(() => { const el = document.querySelector(${JSON.stringify(sel)}); if (!el) throw new Error('missing ' + ${JSON.stringify(sel)}); el.value = ${JSON.stringify(value)}; for (const e of ${JSON.stringify(events)}) el.dispatchEvent(new Event(e, { bubbles: true })); })()`);
+      await sleep(90);
+    };
+    const docToClient = async (x, y) => cdp.eval(`(() => { const r = document.getElementById('doc').getBoundingClientRect(); return [r.left + ${x} * r.width / Surface.state.w, r.top + ${y} * r.height / Surface.state.h]; })()`);
+    const drag = async (points, steps = 8) => {
+      const pts = [];
+      for (const [x, y] of points) pts.push(await docToClient(x, y));
+      await dragPath(cdp, pts, steps);
+      await sleep(160);
+    };
+    const clickDoc = async (x, y) => {
+      const c = await docToClient(x, y);
+      await clickAt(cdp, c[0], c[1]);
+      await sleep(120);
+    };
+    const pixel = (canvas, x, y) => cdp.eval(`(() => { const d = document.getElementById(${JSON.stringify(canvas)}).getContext('2d').getImageData(${Math.round(x)}, ${Math.round(y)}, 1, 1).data; return [d[0], d[1], d[2], d[3]]; })()`);
+    const pixelEq = (p, rgb) => p[0] === rgb[0] && p[1] === rgb[1] && p[2] === rgb[2];
+
+    const dataUrl = 'data:image/png;base64,' + conceptBuf.toString('base64');
+    await ev(`(async () => { await Surface.openImageFromSrc(${JSON.stringify(dataUrl)}, ${JSON.stringify(stem + '.png')}); return true; })()`);
+    await waitFor('Surface.state.w === 400 && Surface.state.h === 300');
+    await sleep(200);
+    await ev(`(() => {
+      window.__markEvents = [];
+      window.__markUnsub = Surface.onMarksChange((m) => window.__markEvents.push({ source: 'cb', marks: m }));
+      window.addEventListener('surface:marks-change', (e) => window.__markEvents.push({ source: 'event', marks: e.detail }));
+      return true;
+    })()`);
+
+    // Marks mode + palette
+    await clickSel("[data-tool='marks']");
+    await sleep(150);
+    check('marks: tool activates Marks slab and panel', await st("Surface.state.tool === 'marks' && document.getElementById('panel-marks').classList.contains('active') && document.getElementById('toolSlab').textContent === 'Marks'"));
+    const palette = await ev("Array.from(document.querySelectorAll('#markPalette .mark-swatch')).map(b => b.dataset.color)");
+    const wantColors = ['#39ff14', '#00e5ff', '#ff4dd8', '#ffe14d', '#ff5a2a', '#ff2e2e', '#4d7cff', '#ffffff', '#b06cff', '#a0ffc8'];
+    check('marks: palette has 10 required colours', palette.length === 10 && wantColors.every((c) => palette.includes(c)), palette.join(','));
+
+    // place two points green
+    await clickSel('.mark-swatch[data-color="#39ff14"]');
+    await clickDoc(100, 100);
+    await clickDoc(150, 120);
+    let m = await st('Surface.getMarks()');
+    check('marks: two green points create one group', m && m.groups.length === 1 && m.groups[0].color === '#39ff14' && m.groups[0].points.length === 2, JSON.stringify(m));
+    check('marks: normalized coordinates + image width/height', m && m.version === 1 && m.width === 400 && m.height === 300 &&
+      Math.abs(m.groups[0].points[0][0] - 0.25) < 0.01 && Math.abs(m.groups[0].points[0][1] - 0.3333) < 0.01, JSON.stringify(m && m.groups[0].points));
+    check('marks: change listeners + CustomEvent fired', await st("window.__markEvents.length >= 2 && window.__markEvents.some(e => e.source === 'cb') && window.__markEvents.some(e => e.source === 'event')"));
+
+    // second colour creates second group
+    await clickSel('.mark-swatch[data-color="#00e5ff"]');
+    await clickDoc(300, 200);
+    m = await st('Surface.getMarks()');
+    check('marks: second colour creates second group', m && m.groups.length === 2 && m.groups[1].color === '#00e5ff' && m.groups[1].points.length === 1, JSON.stringify(m));
+
+    // rename active/row labels
+    await ev("document.querySelector('.mark-group-row[data-id=\"g1\"]').click()");
+    await sleep(80);
+    await setValue('#markLabelInput', 'head');
+    await setValue('.mark-group-row[data-id="g2"] .mark-label', 'torso');
+    m = await st('Surface.getMarks()');
+    check('marks: labels rename (active + row)', m.groups[0].label === 'head' && m.groups[1].label === 'torso', JSON.stringify(m.groups.map((g) => g.label)));
+
+    // overlay marker drawn on preview, not on image/export
+    const pv = await pixel('preview', 100, 100);
+    check('marks: marker is drawn on overlay (preview canvas)', pv[3] > 0 && pv[0] === 57 && pv[1] === 255 && pv[2] === 20, String(pv));
+    const basePix = await st("(() => { const c = Surface.flattenToCanvas(true); const d = c.getContext('2d').getImageData(100, 100, 1, 1).data; return [d[0],d[1],d[2],d[3]]; })()");
+    check('marks: markers are NOT in flattened export', pixelEq(basePix, [40, 50, 70]), String(basePix));
+
+    // drag first point
+    const beforeDrag = await st('Surface.getMarks().groups[0].points[0]');
+    await drag([[100, 100], [130, 110]], 8);
+    const afterDrag = await st('Surface.getMarks().groups[0].points[0]');
+    check('marks: drag moves point', Math.abs(afterDrag[0] - 130 / 400) < 0.015 && Math.abs(afterDrag[1] - 110 / 300) < 0.02 && (afterDrag[0] !== beforeDrag[0] || afterDrag[1] !== beforeDrag[1]), JSON.stringify(afterDrag));
+    const dragExport = await st("(() => { const d = Surface.flattenToCanvas(true).getContext('2d').getImageData(130, 110, 1, 1).data; return [d[0],d[1],d[2]]; })()");
+    check('marks: moved marker still absent from export', pixelEq(dragExport, [40, 50, 70]), String(dragExport));
+    const dragEventCount = await st('window.__markEvents.length');
+    check('marks: drag emits marks change', dragEventCount > 3, String(dragEventCount));
+
+    // add third point then right-click delete
+    await clickDoc(200, 200);
+    m = await st('Surface.getMarks()');
+    check('marks: third point added to active group', m.groups[0].points.length === 3, String(m.groups[0].points.length));
+    const rc = await docToClient(200, 200);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: rc[0], y: rc[1], button: 'none', buttons: 0 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: rc[0], y: rc[1], button: 'right', buttons: 2, clickCount: 1 });
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: rc[0], y: rc[1], button: 'right', buttons: 0, clickCount: 1 });
+    await sleep(200);
+    m = await st('Surface.getMarks()');
+    check('marks: right-click deletes point', m.groups[0].points.length === 2, String(m.groups[0].points.length));
+
+    // select point + Delete + undo/redo
+    await clickDoc(150, 120);
+    await key(cdp, 'Delete', 'Delete', { vk: 46 });
+    await sleep(180);
+    m = await st('Surface.getMarks()');
+    check('marks: Delete removes selected point', m.groups[0].points.length === 1, String(m.groups[0].points.length));
+    await clickSel('#btnUndo');
+    await sleep(180);
+    check('marks: undo restores deleted point', await st('Surface.getMarks().groups[0].points.length === 2'));
+    await clickSel('#btnRedo');
+    await sleep(180);
+    check('marks: redo removes point again', await st('Surface.getMarks().groups[0].points.length === 1'));
+    await clickSel('#btnUndo');
+    await sleep(180);
+
+    // show/hide markers
+    await clickSel('#marksShowToggle');
+    await sleep(180);
+    check('marks: hide markers clears overlay + state', await st('Surface.state.marksVisible === false') && (await pixel('preview', 130, 110))[3] === 0);
+    await clickSel('#marksShowToggle');
+    await sleep(180);
+    check('marks: show markers restores overlay', await st('Surface.state.marksVisible === true') && (await pixel('preview', 130, 110))[3] > 0);
+
+    // loupe
+    const lc = await docToClient(140, 115);
+    await mouseMove(cdp, lc[0], lc[1]);
+    await sleep(180);
+    check('marks: loupe visible on hover', await st("!document.getElementById('loupe').hidden"));
+    const loupePix = await st("(() => { const c = document.getElementById('loupe'); const d = c.getContext('2d').getImageData(0,0,c.width,c.height).data; for (let i=0;i<d.length;i+=4) if (d[i]+d[i+1]+d[i+2] > 30) return true; return false; })()");
+    check('marks: loupe has content', boolBool(loupePix));
+
+    // API setMarks / clearMarks / events; import/export JSON
+    const saved = await st('Surface.getMarks()');
+    await ev("window.Surface.clearMarks()");
+    await sleep(150);
+    check('api: clearMarks returns null and emits null', await st("Surface.getMarks() === null && window.__markEvents[window.__markEvents.length - 1].marks === null"));
+    await ev(`window.Surface.setMarks(${JSON.stringify(saved)})`);
+    await sleep(150);
+    m = await st('Surface.getMarks()');
+    check('api: setMarks restores canonical marks', m && m.groups.length === 2 && m.groups[0].label === 'head' && m.groups[1].label === 'torso', JSON.stringify(m && m.groups.map((g) => g.label)));
+    const canonicalKeys = await st("Object.keys(Surface.getMarks()).sort().join(',')");
+    check('api: canonical keys version,image,width,height,groups', canonicalKeys === 'groups,height,image,version,width', canonicalKeys);
+    await ev("(() => { window.__markUnsub(); return true; })()");
+    const evCountBefore = await st('window.__markEvents.length');
+    const cbBefore = await st("window.__markEvents.filter(e => e.source === 'cb').length");
+    await ev(`window.Surface.setMarks(${JSON.stringify(saved)})`);
+    await sleep(100);
+    const cbAfter = await st("window.__markEvents.filter(e => e.source === 'cb').length");
+    check('api: onMarksChange unsubscribe stops callback', cbAfter === cbBefore, `${cbBefore} -> ${cbAfter}`);
+
+    // export dialog offers sidecar without burning markers
+    await clickSel('#btnSave');
+    await sleep(100);
+    check('export: marks sidecar checkbox shown when marks exist', await st("!document.getElementById('exportMarksRow').hidden && !document.getElementById('exportMarks').checked === false"));
+    check('export: sidecar file name follows image name', (await ev("document.getElementById('exportMarksName').textContent")).endsWith('.marks.json'));
+    await clickSel('#exportCancel');
+    await sleep(80);
+
+    // split dialog dry-run then mock generation
+    try { fs.rmSync(outDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    await clickSel('#marksSplitBtn2');
+    await waitFor("!document.getElementById('modal-split').hidden && document.querySelectorAll('#splitPlan .split-part').length === 2", 12000);
+    check('split UI: plan shows one part per group (dry run)', await st("document.querySelectorAll('#splitPlan .split-part').length === 2 && document.getElementById('splitMsg').textContent.includes('planned')"));
+    check('split UI: dry run created no files before confirmation', !fs.existsSync(outDir));
+    const planText = await ev("Array.from(document.querySelectorAll('#splitPlan .split-part pre')).map(p=>p.textContent).join('\\n')");
+    check('split UI: prompts include legend/target and no-marker instruction', planText.includes('LEGEND') && planText.includes('#39ff14 = head') && planText.includes('TARGET PART TO EXTRACT') && planText.toLowerCase().includes('do not draw'), planText.slice(0, 120));
+    check('split UI: Generate button enabled after plan', await st("!document.getElementById('splitGenerate').disabled"));
+    await screenshot(cdp, path.join(ROOT, 'artifacts', 'surface_split_dialog.png'));
+    await clickSel('#splitGenerate');
+    await waitFor("document.getElementById('splitMsg').textContent.includes('Generated') && document.querySelectorAll('#splitPlan .split-part .thumb img').length === 2", 20000);
+    await sleep(200);
+    check('split UI: mock generation produced two files', fs.existsSync(path.join(outDir, `${stem}_head_01.png`)) && fs.existsSync(path.join(outDir, `${stem}_torso_01.png`)), fs.readdirSync(outDir).join(','));
+    const genPix = await st("(() => { const c = Surface.flattenToCanvas(true); const d = c.getContext('2d').getImageData(130, 110, 1, 1).data; return [d[0],d[1],d[2]]; })()");
+    check('split UI: canvas/export unchanged after split', pixelEq(genPix, [40, 50, 70]), String(genPix));
+    await clickSel('#splitCancel');
+    await sleep(100);
+
+    // edited-image opened via openImageFromSrc (Hub flow) + setMarks
+    const editedBuf = pngBytes(256, 256, [80, 90, 100]);
+    const editedUrl = 'data:image/png;base64,' + editedBuf.toString('base64');
+    await ev(`(async () => { await Surface.openImageFromSrc(${JSON.stringify(editedUrl)}, 'edited.png'); return true; })()`);
+    await waitFor('Surface.state.w === 256 && Surface.state.h === 256 && Surface.getMarks() === null');
+    await ev(`window.Surface.setMarks(${JSON.stringify({ version: 1, image: 'edited.png', width: 256, height: 256, groups: [{ id: 'g1', color: '#ff4dd8', label: '', points: [[0.5, 0.5]] }] })})`);
+    await sleep(150);
+    check('edited-image: openImageFromSrc resets marks and setMarks works', await st("Surface.state.w === 256 && Surface.getMarks().groups[0].color === '#ff4dd8' && Surface.getMarks().groups[0].label === ''"));
+    await clickSel("[data-tool='marks']");
+    await sleep(100);
+    await clickDoc(200, 180);
+    check('edited-image: marks mode places points on opened image', await st("Surface.getMarks().groups[0].points.length === 2"));
+    check('edited-image: flattenToCanvas(true) still works with marks', await st("Surface.flattenToCanvas(true).width === 256"));
+
+    await screenshot(cdp, path.join(ROOT, 'artifacts', 'surface_marks.png'));
+    check('console: no errors', consoleErrors.length === 0, consoleErrors.slice(0, 5).join('; '));
+  } catch (e) {
+    failures.push('exception: ' + (e && e.stack ? e.stack : String(e)));
+    console.error('EXCEPTION', e);
+    try { if (cdp) await screenshot(cdp, path.join(ROOT, 'artifacts', 'surface_marks_fail.png')); } catch { /* ignore */ }
+  } finally {
+    try { if (cdp) cdp.close(); } catch { /* ignore */ }
+    try { if (chromeProc) chromeProc.kill(); } catch { /* ignore */ }
+    try { server.kill(); } catch { /* ignore */ }
+    try { fs.closeSync(logFd); } catch { /* ignore */ }
+    try { fs.rmSync(outDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+  console.log(`\n${passed} passed, ${failures.length} failed`);
+  for (const f of failures) console.log(' - ' + f);
+  process.exit(failures.length ? 1 : 0);
+}
+function boolBool(v) { return !!v; }
+main().catch((e) => { console.error(e); process.exit(2); });

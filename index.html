@@ -295,6 +295,48 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
 #bananaMsg { font-family: var(--mono); font-size: 10px; line-height: 1.55; color: var(--text-dim);
   white-space: pre-wrap; word-break: break-word; min-height: 16px; }
 .note { font-size: 11px; line-height: 1.5; color: var(--text-dim); }
+.mono { font-family: var(--mono); font-size: 10px; }
+
+/* ---------------------------------------------------------------- marks --- */
+.mark-chip { width: 26px; height: 26px; border: var(--rule) solid var(--line); border-radius: 0; padding: 0; flex: none; background: #39ff14; cursor: pointer; }
+.mark-palette { display: flex; flex-wrap: wrap; gap: 6px; }
+.mark-swatch { width: 34px; height: 34px; flex: none; border: var(--rule) solid var(--line); border-radius: 0; padding: 0; cursor: pointer; position: relative; }
+.mark-swatch:hover { border-color: var(--text); }
+.mark-swatch.active { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-mode); }
+.mark-groups { display: flex; flex-direction: column; gap: 4px; }
+.mark-group-row { display: grid; grid-template-columns: 30px 1fr auto auto; align-items: center; gap: 6px; padding: 5px 6px;
+  background: var(--panel2); border: var(--rule) solid var(--line); cursor: pointer; }
+.mark-group-row.active { border-left: 3px solid var(--accent-mode); padding-left: 4px; background: #222831; }
+.mark-group-row .mark-color { width: 28px; height: 28px; padding: 1px; background: var(--panel2); border: var(--rule) solid var(--line); border-radius: 0; cursor: pointer; }
+.mark-group-row .mark-label { min-height: 30px; padding: 4px 6px; font-size: 12px; width: 100%; min-width: 0; }
+.mark-group-row .mark-count { font-family: var(--mono); font-size: 9px; letter-spacing: .05em; color: var(--text-dim); white-space: nowrap; }
+.mark-group-row .mark-del { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: var(--rule) solid var(--line); color: var(--text-dim); cursor: pointer; }
+.mark-group-row .mark-del:hover { color: var(--danger); border-color: var(--danger); }
+.mark-group-row .mark-del svg { width: 14px; height: 14px; }
+#markActiveControls .field { margin: 0; }
+#markActiveControls { background: var(--panel2); border: var(--rule) solid var(--line); border-left: 3px solid var(--accent-mode); padding: 8px; }
+#markActiveInfo { margin-top: 8px; }
+#loupe { position: absolute; z-index: 12; width: 160px; height: 160px; pointer-events: none;
+  background: var(--bg); border: var(--rule) solid var(--line); box-shadow: 0 8px 24px rgb(0 0 0 / .55);
+  image-rendering: pixelated; }
+.split-dialog { width: min(640px, 100%); }
+.split-plan { display: flex; flex-direction: column; gap: 6px; max-height: 42vh; overflow-y: auto; }
+.split-part { display: flex; align-items: flex-start; gap: 8px; padding: 8px; background: var(--panel2); border: var(--rule) solid var(--line); }
+.split-part .chip { width: 16px; height: 16px; flex: none; border: 1px solid #fff; margin-top: 2px; }
+.split-part .info { flex: 1; min-width: 0; }
+.split-part .name { font-size: 12px; font-weight: 650; }
+.split-part .meta { font-family: var(--mono); font-size: 9px; color: var(--text-dim); letter-spacing: .04em; margin-top: 2px; word-break: break-all; }
+.split-part .thumb { width: 64px; height: 64px; flex: none; border: var(--rule) solid var(--line); background: #0b0d10; }
+.split-part .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.split-part details { margin-top: 6px; }
+.split-part summary { font-family: var(--mono); font-size: 9px; color: var(--text-dim); cursor: pointer; text-transform: uppercase; letter-spacing: .08em; }
+.split-part pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 10px;
+  line-height: 1.5; color: var(--text-dim); max-height: 120px; overflow-y: auto; background: var(--bg); padding: 6px; border: var(--rule) solid var(--line); }
+.split-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 2px; }
+.split-legend span { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 9px;
+  letter-spacing: .04em; color: var(--text-dim); text-transform: uppercase; }
+.split-legend i { width: 10px; height: 10px; border: 1px solid #fff; display: inline-block; }
 
 /* --------------------------------------------------------------- dialogs --- */
 .modal { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;
@@ -366,6 +408,7 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
   <symbol id="i-merge" viewBox="0 0 24 24"><path d="M12 3v8M8 7l4 4 4-4M4 16h16v4H4z" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
   <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4L3 8l4 4M3 8h13M17 20l4-4-4-4M21 16H8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M4 12h16" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-marks" viewBox="0 0 24 24"><path d="M12 21s6-5.4 6-10a6 6 0 10-12 0c0 4.6 6 10 6 10z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.2" fill="currentColor"/></symbol>
 </svg>
 
 <div id="app">
@@ -409,6 +452,7 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
       <button class="tool-btn" type="button" data-tool="rect" data-group="paint" title="Rectangle (U)"><svg><use href="#i-rect"/></svg><span class="key">U</span></button>
       <button class="tool-btn" type="button" data-tool="ellipse" data-group="paint" title="Ellipse (O)"><svg><use href="#i-ellipse"/></svg><span class="key">O</span></button>
       <button class="tool-btn" type="button" data-tool="text" data-group="edit" title="Text (T)"><svg><use href="#i-text"/></svg><span class="key">T</span></button>
+      <button class="tool-btn" type="button" data-tool="marks" data-group="edit" title="Marks / Split by masks (K)"><svg><use href="#i-marks"/></svg><span class="key">K</span></button>
       <div class="tool-sep"></div>
       <button class="tool-btn" type="button" data-tool="move" data-group="select" title="Move (V)"><svg><use href="#i-move"/></svg><span class="key">V</span></button>
       <button class="tool-btn" type="button" data-tool="marquee" data-group="select" title="Rectangular select (M)"><svg><use href="#i-marquee"/></svg><span class="key">M</span></button>
@@ -462,6 +506,14 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
           <span class="opt-label" id="selInfo">No selection</span>
           <button id="btnDeselect" class="btn tiny" type="button">Deselect</button>
         </div>
+        <div class="opt-group" data-tools="marks">
+          <span class="opt-label">Mark</span>
+          <button id="markColorChip" class="mark-chip" type="button" title="Current marker colour (open Marks panel)"></button>
+          <span class="opt-label" id="marksCount">0 marks</span>
+          <button id="marksVisibleBtn" class="icon-btn small" type="button" title="Show / hide markers" aria-pressed="true"><svg><use href="#i-eye"/></svg></button>
+          <button id="marksSplitBtn" class="btn tiny signal" type="button">Split by masks…</button>
+          <span class="opt-label hide-sm">Click to mark · drag to move · RMB deletes · wheel zoom</span>
+        </div>
       </div>
 
       <div id="stage">
@@ -486,6 +538,7 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
           <button id="textCancel" class="btn tiny" type="button">Cancel</button>
         </div>
         <div id="toast"></div>
+        <canvas id="loupe" width="160" height="160" hidden></canvas>
       </div>
 
       <div id="statusbar">
@@ -504,6 +557,7 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
     <aside id="panels">
       <div class="panel-tabs" role="tablist">
         <button type="button" role="tab" data-tab="layers" aria-selected="true">Layers</button>
+        <button type="button" role="tab" data-tab="marks" aria-selected="false">Marks</button>
         <button type="button" role="tab" data-tab="adjust" aria-selected="false">Adjust</button>
         <button type="button" role="tab" data-tab="banana" aria-selected="false">Banana</button>
       </div>
@@ -565,6 +619,37 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
             <button class="pal" type="button" data-color="#b48cff" style="background:#b48cff" title="#b48cff"></button>
           </div>
         </div>
+      </div>
+
+      <div class="panel-body" id="panel-marks">
+        <div class="sec-title">Marker palette</div>
+        <div class="mark-palette" id="markPalette"></div>
+        <div class="note">Click the image to place a marker. One colour = one part; drag a point to move it, right-click or Delete removes it. Wheel zooms; Space+drag pans; the loupe follows the cursor.</div>
+        <div class="row">
+          <button id="marksShowToggle" class="btn small" type="button">Hide markers</button>
+          <button id="marksClearAll" class="btn small" type="button">Clear all</button>
+        </div>
+        <div class="row">
+          <button id="marksExportBtn" class="btn small" type="button">Save JSON</button>
+          <button id="marksImportBtn" class="btn small" type="button">Load JSON</button>
+          <button id="marksSidecarBtn" class="btn small" type="button" title="Save <image_stem>.marks.json next to the image">Sidecar</button>
+        </div>
+        <div class="sec-title">Parts</div>
+        <div id="markGroupList" class="mark-groups"></div>
+        <div id="markGroupEmpty" class="note">No parts yet. Pick a colour and click the image.</div>
+        <div class="sec-title">Active part</div>
+        <div id="markActiveControls" hidden>
+          <div class="field"><label for="markLabelInput">Label</label><input id="markLabelInput" class="ctl" type="text" placeholder="e.g. head, pauldron_l"></div>
+          <div class="row" style="margin-top:8px">
+            <button id="markClearGroup" class="btn small" type="button">Clear points</button>
+            <button id="markDeleteGroup" class="btn small" type="button">Delete part</button>
+          </div>
+          <div class="note" id="markActiveInfo"></div>
+        </div>
+        <div class="sec-title">Split by masks</div>
+        <div class="note" id="markSplitNote">Generates one isolated concept image per marked part through Surface's Banana bridge. The plan and prompts are shown first; generation requires confirmation and may spend Gemini credits/subscription quota.</div>
+        <button id="marksSplitBtn2" class="btn small signal wide" type="button">Split by masks…</button>
+        <input id="fileMarks" type="file" accept=".json,application/json" hidden>
       </div>
 
       <div class="panel-body" id="panel-adjust">
@@ -647,9 +732,35 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
       </div>
     </div>
     <div class="field" id="qualityField" hidden><label for="exportQuality">Quality · <span id="exportQualityVal">92</span></label><input id="exportQuality" type="range" class="slider" min="10" max="100" value="92"></div>
+    <label class="check-row" id="exportMarksRow" hidden for="exportMarks">
+      <input type="checkbox" id="exportMarks" checked>
+      <span>Also save marks sidecar (<span id="exportMarksName" class="mono">surface.marks.json</span>)<em>Markers stay out of the exported pixels</em></span>
+    </label>
     <div class="dialog-actions">
       <button id="exportCancel" class="btn" type="button">Cancel</button>
       <button id="exportDo" class="btn signal" type="button">Export</button>
+    </div>
+  </div>
+</div>
+
+<div id="modal-split" class="modal" hidden>
+  <div class="dialog split-dialog" role="dialog" aria-modal="true" aria-labelledby="splitTitle">
+    <h2 id="splitTitle">Split by masks</h2>
+    <div class="sub">One isolated concept per marked part · plan before generation</div>
+    <div id="splitPlan" class="split-plan"></div>
+    <div class="grid2">
+      <div class="field"><label for="splitStylePrompt">Style prompt (optional)</label><input id="splitStylePrompt" class="ctl" type="text" placeholder="e.g. dark fantasy, hand-painted"></div>
+      <div class="field"><label for="splitExtraPrompt">Extra prompt (optional)</label><input id="splitExtraPrompt" class="ctl" type="text" placeholder="extra details / exclusions"></div>
+    </div>
+    <label class="check-row" for="splitForce">
+      <input type="checkbox" id="splitForce">
+      <span>Overwrite existing <span class="mono">_01</span> outputs (force)<em>Off by default: a collision gets the next free suffix</em></span>
+    </label>
+    <div id="splitMsg" class="note"></div>
+    <div class="dialog-actions">
+      <button id="splitCancel" class="btn" type="button">Cancel</button>
+      <button id="splitRefresh" class="btn small" type="button">Re-plan</button>
+      <button id="splitGenerate" class="btn signal" type="button">Generate parts</button>
     </div>
   </div>
 </div>
@@ -662,13 +773,14 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
       <div>B / E / G</div><div>Brush / Eraser / Paint bucket</div>
       <div>D / L / U / O</div><div>Gradient / Line / Rectangle / Ellipse</div>
       <div>T / I</div><div>Text / Eyedropper</div>
+      <div>K</div><div>Marks mode (click to place markers, drag to move, right-click/Delete removes, loupe follows cursor)</div>
       <div>V / M</div><div>Move layer or selection / Rectangular select</div>
       <div>C</div><div>Crop (Enter applies, Esc cancels)</div>
       <div>H / Z / Space</div><div>Pan / Zoom / temporary pan</div>
       <div>Ctrl+Z / Ctrl+Y</div><div>Undo / Redo</div>
       <div>Ctrl+A / Ctrl+D</div><div>Select all / Deselect</div>
       <div>Ctrl+C / Ctrl+X / Ctrl+V</div><div>Copy / Cut / Paste selection; image from the OS clipboard becomes a new layer</div>
-      <div>Delete</div><div>Clear selected pixels (or whole layer)</div>
+      <div>Delete</div><div>Clear selected pixels (or whole layer); in Marks mode removes selected/hovered point</div>
       <div>[ / ]</div><div>Brush size down / up</div>
       <div>Wheel</div><div>Zoom around cursor</div>
       <div>Ctrl+N / Ctrl+O / Ctrl+S</div><div>New canvas / Open image / Export</div>
@@ -694,19 +806,23 @@ const TOOL_NAMES = {
   brush: 'Brush', eraser: 'Eraser', bucket: 'Bucket', gradient: 'Gradient',
   line: 'Line', rect: 'Rect', ellipse: 'Ellipse', text: 'Text',
   move: 'Move', marquee: 'Marquee', eyedropper: 'Pick', crop: 'Crop',
-  hand: 'Pan', zoom: 'Zoom'
+  hand: 'Pan', zoom: 'Zoom', marks: 'Marks'
 };
 const TOOL_GROUPS = {
   brush: 'paint', eraser: 'paint', bucket: 'paint', gradient: 'paint',
   line: 'paint', rect: 'paint', ellipse: 'paint', text: 'edit',
   move: 'select', marquee: 'select', eyedropper: 'select', hand: 'select', zoom: 'select',
-  crop: 'transform'
+  crop: 'transform', marks: 'edit'
 };
 const TOOL_KEYS = {
   b: 'brush', e: 'eraser', g: 'bucket', d: 'gradient', l: 'line',
   u: 'rect', o: 'ellipse', t: 'text', v: 'move', m: 'marquee',
-  i: 'eyedropper', c: 'crop', h: 'hand', z: 'zoom'
+  i: 'eyedropper', c: 'crop', h: 'hand', z: 'zoom', k: 'marks'
 };
+const MARKS_PALETTE = [
+  '#39ff14', '#00e5ff', '#ff4dd8', '#ffe14d', '#ff5a2a',
+  '#ff2e2e', '#4d7cff', '#ffffff', '#b06cff', '#a0ffc8'
+];
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -785,7 +901,13 @@ const state = {
   pristine: true,
   busy: false,
   health: null,
-  bridge: ''
+  bridge: '',
+  imageName: '',
+  imagePath: '',
+  marks: { version: 1, image: '', width: 1280, height: 800, groups: [] },
+  marksVisible: true,
+  marksColor: MARKS_PALETTE[0],
+  activeGroupId: null
 };
 
 let gesture = null;
@@ -799,6 +921,11 @@ let bananaBusy = false;
 let toastTimer = null;
 let overlayScheduled = false;
 let renderScheduled = false;
+let markListeners = [];
+let markSelected = null;
+let hoverMark = null;
+let markGroupSeq = 0;
+let loupeLast = null;
 const els = {};
 
 function cacheEls() {
@@ -821,7 +948,14 @@ function cacheEls() {
     'modal-new', 'newW', 'newH', 'newColor', 'newCancel', 'newCreate',
     'modal-export', 'exportName', 'exportFormat', 'qualityField', 'exportQuality',
     'exportQualityVal', 'exportCancel', 'exportDo', 'modal-help', 'helpClose',
-    'fileOpen', 'fileLayer', 'fileProject'
+    'fileOpen', 'fileLayer', 'fileProject',
+    'markColorChip', 'marksCount', 'marksVisibleBtn', 'marksSplitBtn', 'marksSplitBtn2',
+    'marksShowToggle', 'marksClearAll', 'marksExportBtn', 'marksImportBtn', 'marksSidecarBtn',
+    'markPalette', 'markGroupList', 'markGroupEmpty', 'markActiveControls', 'markLabelInput',
+    'markClearGroup', 'markDeleteGroup', 'markActiveInfo', 'fileMarks', 'loupe',
+    'modal-split', 'splitPlan', 'splitStylePrompt', 'splitExtraPrompt', 'splitForce',
+    'splitMsg', 'splitCancel', 'splitRefresh', 'splitGenerate',
+    'exportMarksRow', 'exportMarks', 'exportMarksName'
   ];
   for (const id of ids) els[id] = document.getElementById(id);
 }
@@ -889,12 +1023,14 @@ function renderAll() {
     renderDoc();
     drawOverlay();
     updateSelectionUI();
+    refreshLoupe();
   });
 }
 function renderNow() {
   renderDoc();
   drawOverlay();
   updateSelectionUI();
+  refreshLoupe();
 }
 function scheduleOverlay() {
   if (overlayScheduled) return;
@@ -902,6 +1038,7 @@ function scheduleOverlay() {
   requestAnimationFrame(() => {
     overlayScheduled = false;
     drawOverlay();
+    refreshLoupe();
   });
 }
 
@@ -954,6 +1091,9 @@ function drawOverlay() {
     p.restore();
   }
 
+  if (state.marksVisible) drawMarksOverlay(p, z);
+  if (state.tool === 'marks' && hover && !gesture) drawMarkCrosshair(p, z, hover);
+
   if (hover && !gesture && (state.tool === 'brush' || state.tool === 'eraser')) {
     const r = Math.max(0.5, state.brush.size / 2);
     p.save();
@@ -969,12 +1109,70 @@ function drawOverlay() {
   }
 }
 
+function drawMarksOverlay(p, z) {
+  if (!state.marks || !Array.isArray(state.marks.groups)) return;
+  const baseR = 6 / z;
+  for (const g of state.marks.groups) {
+    for (let i = 0; i < g.points.length; i++) {
+      const pt = g.points[i];
+      const px = pt[0] * state.w, py = pt[1] * state.h;
+      const isSel = markSelected && markSelected.groupId === g.id && markSelected.index === i;
+      const isHover = hoverMark && hoverMark.groupId === g.id && hoverMark.index === i;
+      const r = isSel ? baseR * 1.35 : isHover ? baseR * 1.15 : baseR;
+      p.save();
+      p.beginPath();
+      p.arc(px, py, r + 1.4 / z, 0, Math.PI * 2);
+      p.fillStyle = 'rgba(11,13,16,.82)';
+      p.fill();
+      p.beginPath();
+      p.arc(px, py, r, 0, Math.PI * 2);
+      p.fillStyle = g.color;
+      p.fill();
+      p.lineWidth = 1 / z;
+      p.strokeStyle = 'rgba(255,255,255,.9)';
+      p.stroke();
+      if (isSel) {
+        p.beginPath();
+        p.arc(px, py, r + 3.5 / z, 0, Math.PI * 2);
+        p.lineWidth = 1.5 / z;
+        p.strokeStyle = '#ffffff';
+        p.stroke();
+      }
+      p.restore();
+    }
+  }
+}
+
+function drawMarkCrosshair(p, z, pos) {
+  p.save();
+  p.lineWidth = 1 / z;
+  p.strokeStyle = 'rgba(255,255,255,.5)';
+  p.beginPath();
+  p.moveTo(0, pos.y);
+  p.lineTo(state.w, pos.y);
+  p.moveTo(pos.x, 0);
+  p.lineTo(pos.x, state.h);
+  p.stroke();
+  const r = 6 / z;
+  p.beginPath();
+  p.arc(pos.x, pos.y, r + 1.4 / z, 0, Math.PI * 2);
+  p.fillStyle = 'rgba(11,13,16,.55)';
+  p.fill();
+  p.beginPath();
+  p.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+  p.lineWidth = 1.5 / z;
+  p.strokeStyle = state.marksColor || '#ffffff';
+  p.stroke();
+  p.restore();
+}
+
 /* ----------------------------------------------------------------- history --- */
 
 function captureState() {
   return {
     w: state.w, h: state.h, bgColor: state.bgColor, active: state.active,
     adjustments: { ...state.adjustments },
+    marks: cloneMarksData(state.marks),
     layers: state.layers.map((l) => ({
       id: l.id, name: l.name, visible: l.visible, opacity: l.opacity,
       blend: l.blend, canvas: cloneCanvas(l.canvas)
@@ -982,6 +1180,8 @@ function captureState() {
   };
 }
 function snapBytes(snap) {
+  if (snap.marksOnly) return 0;
+  if (!Array.isArray(snap.layers)) return 0;
   return snap.layers.reduce((a, l) => a + l.canvas.width * l.canvas.height * 4, 0);
 }
 function initHistory() {
@@ -996,7 +1196,7 @@ function commitHistory() {
   h.stack.push(snap);
   h.index = h.stack.length - 1;
   let total = h.stack.reduce((a, s) => a + snapBytes(s), 0);
-  while ((h.stack.length > 24 || total > 190 * 1024 * 1024) && h.stack.length > 1) {
+  while ((h.stack.length > 80 || total > 190 * 1024 * 1024) && h.stack.length > 1) {
     const removed = h.stack.shift();
     total -= snapBytes(removed);
     h.index--;
@@ -1009,7 +1209,35 @@ function commitHistory() {
   renderLayersPanel();
   syncLayerProps();
 }
+function commitMarksHistory() {
+  if (!state.marks) return;
+  const h = state.history;
+  if (!h || !Array.isArray(h.stack)) return;
+  const snap = { marksOnly: true, marks: cloneMarksData(state.marks) };
+  h.stack = h.stack.slice(0, h.index + 1);
+  h.stack.push(snap);
+  h.index = h.stack.length - 1;
+  let total = h.stack.reduce((a, s) => a + snapBytes(s), 0);
+  while ((h.stack.length > 100 || total > 190 * 1024 * 1024) && h.stack.length > 1) {
+    const removed = h.stack.shift();
+    total -= snapBytes(removed);
+    h.index--;
+  }
+  h.bytes = total;
+  state.dirty = true;
+  updateHistoryUI();
+}
 function restoreSnapshot(snap) {
+  if (snap.marksOnly) {
+    const before = JSON.stringify(state.marks);
+    state.marks = cloneMarksData(snap.marks);
+    normalizeMarksSelection();
+    updateMarksUI();
+    renderAll(); renderNow();
+    if (JSON.stringify(state.marks) !== before) emitMarksChange();
+    return;
+  }
+  const marksBefore = JSON.stringify(state.marks);
   state.w = snap.w;
   state.h = snap.h;
   state.bgColor = snap.bgColor;
@@ -1019,6 +1247,8 @@ function restoreSnapshot(snap) {
     id: l.id, name: l.name, visible: l.visible, opacity: l.opacity,
     blend: l.blend, canvas: cloneCanvas(l.canvas)
   }));
+  if (snap.marks) state.marks = cloneMarksData(snap.marks);
+  normalizeMarksSelection();
   state.selection = clampSelection(state.selection);
   state.crop = null;
   state.transient = null;
@@ -1031,6 +1261,8 @@ function restoreSnapshot(snap) {
   renderAll(); renderNow();
   renderLayersPanel();
   syncLayerProps();
+  updateMarksUI();
+  if (JSON.stringify(state.marks) !== marksBefore) emitMarksChange();
 }
 function undo() {
   if (state.history.index <= 0) return;
@@ -1061,6 +1293,577 @@ function clampSelection(sel) {
   return (w > 0 && h > 0) ? { x, y, w, h } : null;
 }
 
+/* ------------------------------------------------------------------- marks --- */
+
+function round4(v) { return Math.round(Number(v) * 10000) / 10000; }
+
+function emptyMarksDoc(image = '', width = state.w, height = state.h) {
+  return { version: 1, image: image || '', width: Math.round(width || state.w), height: Math.round(height || state.h), groups: [] };
+}
+
+function markImageRef() {
+  const p = String(state.imagePath || '');
+  if (p && !p.startsWith('data:') && !p.startsWith('blob:')) return p;
+  return String(state.imageName || '');
+}
+
+function cloneMarksData(m) {
+  if (!m) return emptyMarksDoc();
+  return {
+    version: 1,
+    image: String(m.image || ''),
+    width: Math.round(Number(m.width) || state.w),
+    height: Math.round(Number(m.height) || state.h),
+    groups: (m.groups || []).map((g) => ({
+      id: String(g.id || ''),
+      color: String(g.color || MARKS_PALETTE[0]),
+      label: String(g.label == null ? '' : g.label),
+      points: (g.points || []).map((p) => [Number(p[0]), Number(p[1])])
+    }))
+  };
+}
+
+function normalizeMarksColor(color, index = 0) {
+  let s = String(color || '').trim().toLowerCase();
+  if (/^#[0-9a-f]{3}$/.test(s)) s = '#' + s.slice(1).split('').map((c) => c + c).join('');
+  if (!/^#[0-9a-f]{6}$/.test(s)) return MARKS_PALETTE[index % MARKS_PALETTE.length];
+  return s;
+}
+
+function normalizeMarksInput(marks) {
+  if (typeof marks === 'string') {
+    try { marks = JSON.parse(marks); } catch (err) { throw new Error('marks must be a JSON object'); }
+  }
+  if (!marks || typeof marks !== 'object') return emptyMarksDoc(markImageRef(), state.w, state.h);
+  const groups = [];
+  const seen = new Set();
+  let idx = 0;
+  const rawGroups = Array.isArray(marks.groups) ? marks.groups : [];
+  for (const raw of rawGroups) {
+    if (!raw || typeof raw !== 'object') continue;
+    idx++;
+    let gid = String(raw.id || '').trim() || ('g' + idx);
+    while (seen.has(gid)) gid += '_';
+    const color = normalizeMarksColor(raw.color, idx - 1);
+    const label = raw.label == null ? '' : String(raw.label);
+    const points = [];
+    for (const pt of (Array.isArray(raw.points) ? raw.points : [])) {
+      if (!Array.isArray(pt) || pt.length < 2) continue;
+      const x = Number(pt[0]), y = Number(pt[1]);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      points.push([round4(clamp(x, 0, 1)), round4(clamp(y, 0, 1))]);
+    }
+    if (!points.length) continue;
+    seen.add(gid);
+    groups.push({ id: gid, color, label, points });
+  }
+  const width = Number(marks.width) > 0 ? Math.round(Number(marks.width)) : state.w;
+  const height = Number(marks.height) > 0 ? Math.round(Number(marks.height)) : state.h;
+  return {
+    version: 1,
+    image: marks.image ? String(marks.image) : markImageRef(),
+    width, height, groups
+  };
+}
+
+function getMarks() {
+  if (!state.marks || !Array.isArray(state.marks.groups)) return null;
+  const groups = state.marks.groups
+    .filter((g) => g && Array.isArray(g.points) && g.points.length)
+    .map((g) => ({
+      id: String(g.id),
+      color: normalizeMarksColor(g.color),
+      label: String(g.label == null ? '' : g.label),
+      points: g.points.map((p) => [round4(clamp(Number(p[0]), 0, 1)), round4(clamp(Number(p[1]), 0, 1))])
+    }));
+  if (!groups.length) return null;
+  return {
+    version: 1,
+    image: String(state.marks.image || markImageRef()),
+    width: Math.round(Number(state.marks.width) || state.w),
+    height: Math.round(Number(state.marks.height) || state.h),
+    groups
+  };
+}
+
+function resetMarksForDocument(imageName = '', imagePath = '') {
+  state.marks = emptyMarksDoc(markImageRef() || imagePath || imageName, state.w, state.h);
+  state.activeGroupId = null;
+  state.marksColor = MARKS_PALETTE[0];
+  markSelected = null;
+  hoverMark = null;
+  markGroupSeq = 0;
+  state.marksVisible = true;
+  hideLoupe();
+}
+
+function normalizeMarksSelection() {
+  if (!state.marks || !Array.isArray(state.marks.groups)) state.marks = emptyMarksDoc(markImageRef(), state.w, state.h);
+  state.marks.groups = state.marks.groups.filter((g) => g && Array.isArray(g.points) && g.points.length);
+  if (!state.marks.groups.some((g) => g.id === state.activeGroupId)) {
+    state.activeGroupId = state.marks.groups.length ? state.marks.groups[0].id : null;
+  }
+  const active = findMarkGroup(state.activeGroupId);
+  if (active) state.marksColor = active.color;
+  else if (!state.marksColor) state.marksColor = MARKS_PALETTE[0];
+  if (markSelected) {
+    const g = findMarkGroup(markSelected.groupId);
+    if (!g || markSelected.index < 0 || markSelected.index >= g.points.length) markSelected = null;
+  }
+  if (hoverMark) {
+    const g = findMarkGroup(hoverMark.groupId);
+    if (!g || hoverMark.index < 0 || hoverMark.index >= g.points.length) hoverMark = null;
+  }
+}
+
+function effectiveMarkLabel(g) {
+  const label = String((g && g.label) || '').trim();
+  if (label) return label;
+  return String((g && g.color) || '') || String((g && g.id) || '') || 'part';
+}
+
+function findMarkGroup(id) {
+  if (!id || !state.marks) return null;
+  return state.marks.groups.find((g) => g.id === id) || null;
+}
+function activeMarkGroup() { return findMarkGroup(state.activeGroupId); }
+
+function currentImageStem() {
+  const src = state.imagePath || state.imageName || '';
+  let base = String(src).split(/[\\/]/).pop() || '';
+  base = base.replace(/\.[^.]+$/, '');
+  return base || 'surface';
+}
+function marksSidecarFilename() { return currentImageStem() + '.marks.json'; }
+
+function emitMarksChange() {
+  const marks = getMarks();
+  for (const cb of markListeners.slice()) {
+    try { cb(marks); } catch (err) { /* listener errors must not break editor */ }
+  }
+  try {
+    window.dispatchEvent(new CustomEvent('surface:marks-change', { detail: marks }));
+  } catch (err) { /* ignore */ }
+}
+
+function onMarksChange(cb) {
+  if (typeof cb !== 'function') return () => {};
+  markListeners.push(cb);
+  return () => { markListeners = markListeners.filter((f) => f !== cb); };
+}
+
+function applyMarksData(doc, opts = {}) {
+  state.marks = cloneMarksData(doc);
+  normalizeMarksSelection();
+  updateMarksUI();
+  renderAll(); renderNow();
+  if (opts.history) commitMarksHistory();
+  if (opts.emit !== false) emitMarksChange();
+}
+
+function setMarks(marks) {
+  const doc = normalizeMarksInput(marks);
+  applyMarksData(doc, { history: true, emit: true });
+  return getMarks();
+}
+
+function clearMarks() {
+  if (getMarks() === null) return null;
+  applyMarksData(emptyMarksDoc(markImageRef(), state.w, state.h), { history: true, emit: true });
+  return null;
+}
+
+function nextMarkGroupId() {
+  let max = 0;
+  for (const g of (state.marks.groups || [])) {
+    const m = /^g(\d+)$/.exec(g.id);
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  }
+  markGroupSeq = Math.max(markGroupSeq, max);
+  markGroupSeq++;
+  return 'g' + markGroupSeq;
+}
+
+function createMarkGroup(color) {
+  const c = normalizeMarksColor(color);
+  const n = (state.marks.groups || []).length + 1;
+  const group = { id: nextMarkGroupId(), color: c, label: 'part_' + n, points: [] };
+  state.marks.groups.push(group);
+  return group;
+}
+
+function chooseMarkColor(color) {
+  const c = normalizeMarksColor(color);
+  state.marksColor = c;
+  const existing = state.marks.groups.find((g) => g.color.toLowerCase() === c.toLowerCase());
+  state.activeGroupId = existing ? existing.id : null;
+  markSelected = null;
+  updateMarkActiveOnly();
+  scheduleOverlay();
+}
+
+function activateMarkGroup(id, opts = {}) {
+  const g = findMarkGroup(id);
+  if (!g) return;
+  state.activeGroupId = g.id;
+  state.marksColor = g.color;
+  if (!opts.keepSelection) markSelected = null;
+  updateMarkActiveOnly();
+  if (opts.full) updateMarksUI();
+  scheduleOverlay();
+}
+
+function findMarkAt(p) {
+  if (!state.marks || !Array.isArray(state.marks.groups)) return null;
+  const z = state.view.zoom || 1;
+  const threshold = Math.max(4, 11 / z);
+  let best = null;
+  for (const g of state.marks.groups) {
+    for (let i = 0; i < g.points.length; i++) {
+      const pt = g.points[i];
+      const dx = pt[0] * state.w - p.x;
+      const dy = pt[1] * state.h - p.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= threshold && (!best || dist < best.distance)) {
+        best = { groupId: g.id, index: i, distance: dist };
+      }
+    }
+  }
+  return best;
+}
+
+function addMarkAt(p) {
+  if (!state.marks) state.marks = emptyMarksDoc(markImageRef(), state.w, state.h);
+  const c = normalizeMarksColor(state.marksColor);
+  let group = state.marks.groups.find((g) => g.color.toLowerCase() === c.toLowerCase());
+  if (!group) group = createMarkGroup(c);
+  const nx = round4(clamp(p.x / state.w, 0, 1));
+  const ny = round4(clamp(p.y / state.h, 0, 1));
+  group.points.push([nx, ny]);
+  state.activeGroupId = group.id;
+  state.marksColor = group.color;
+  markSelected = { groupId: group.id, index: group.points.length - 1 };
+  commitMarksHistory();
+  emitMarksChange();
+  updateMarksUI();
+  renderAll(); renderNow();
+}
+
+function deleteMarkAt(groupId, index) {
+  const group = findMarkGroup(groupId);
+  if (!group || index < 0 || index >= group.points.length) return false;
+  group.points.splice(index, 1);
+  if (!group.points.length) {
+    state.marks.groups = state.marks.groups.filter((g) => g.id !== groupId);
+  }
+  markSelected = null;
+  hoverMark = null;
+  normalizeMarksSelection();
+  commitMarksHistory();
+  emitMarksChange();
+  updateMarksUI();
+  renderAll(); renderNow();
+  toast('Point deleted');
+  return true;
+}
+
+function clearMarkGroup(groupId) {
+  const group = findMarkGroup(groupId);
+  if (!group) return;
+  state.marks.groups = state.marks.groups.filter((g) => g.id !== groupId);
+  markSelected = null; hoverMark = null;
+  normalizeMarksSelection();
+  commitMarksHistory();
+  emitMarksChange();
+  updateMarksUI();
+  renderAll(); renderNow();
+  toast('Part cleared');
+}
+
+function deleteMarkGroup(groupId) {
+  clearMarkGroup(groupId);
+}
+
+function toggleMarksVisible() {
+  state.marksVisible = !state.marksVisible;
+  updateMarksOptionsUI();
+  updateMarkActiveOnly();
+  updateMarksUI();
+  renderAll(); renderNow();
+}
+
+function updateMarkActiveControls() {
+  if (!els.markActiveControls) return;
+  const g = activeMarkGroup();
+  if (!g) {
+    els.markActiveControls.hidden = true;
+    return;
+  }
+  els.markActiveControls.hidden = false;
+  if (els.markLabelInput && document.activeElement !== els.markLabelInput) els.markLabelInput.value = g.label;
+  if (els.markActiveInfo) els.markActiveInfo.textContent = `${g.color} · ${g.points.length} point${g.points.length === 1 ? '' : 's'} · ${g.id}`;
+}
+
+function updateMarksOptionsUI() {
+  if (!els.markColorChip) return;
+  els.markColorChip.style.background = state.marksColor || MARKS_PALETTE[0];
+  const total = state.marks && state.marks.groups
+    ? state.marks.groups.reduce((a, g) => a + (g.points ? g.points.length : 0), 0) : 0;
+  if (els.marksCount) els.marksCount.textContent = `${total} mark${total === 1 ? '' : 's'}`;
+  const use = els.marksVisibleBtn ? els.marksVisibleBtn.querySelector('use') : null;
+  if (use) use.setAttribute('href', state.marksVisible ? '#i-eye' : '#i-eye-off');
+  if (els.marksVisibleBtn) els.marksVisibleBtn.setAttribute('aria-pressed', String(state.marksVisible));
+  if (els.marksShowToggle) els.marksShowToggle.textContent = state.marksVisible ? 'Hide markers' : 'Show markers';
+}
+
+function renderMarkPalette() {
+  if (!els.markPalette) return;
+  if (!els.markPalette.children.length) {
+    for (const color of MARKS_PALETTE) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'mark-swatch';
+      b.dataset.color = color;
+      b.style.background = color;
+      b.title = color;
+      b.setAttribute('aria-label', 'Marker colour ' + color);
+      b.addEventListener('click', () => chooseMarkColor(color));
+      els.markPalette.appendChild(b);
+    }
+  }
+  $$('.mark-swatch', els.markPalette).forEach((b) => {
+    b.classList.toggle('active', b.dataset.color.toLowerCase() === String(state.marksColor).toLowerCase());
+  });
+}
+
+function renderMarkGroups() {
+  if (!els.markGroupList) return;
+  els.markGroupList.innerHTML = '';
+  const groups = (state.marks && state.marks.groups) || [];
+  if (els.markGroupEmpty) els.markGroupEmpty.hidden = groups.length > 0;
+  for (const g of groups) {
+    const row = document.createElement('div');
+    row.className = 'mark-group-row' + (g.id === state.activeGroupId ? ' active' : '');
+    row.dataset.id = g.id;
+    const col = document.createElement('input');
+    col.type = 'color';
+    col.className = 'mark-color';
+    col.value = g.color;
+    col.title = 'Part colour';
+    const lab = document.createElement('input');
+    lab.type = 'text';
+    lab.className = 'ctl mark-label';
+    lab.value = g.label;
+    lab.placeholder = 'label (' + g.color + ')';
+    lab.title = 'Part label';
+    const cnt = document.createElement('span');
+    cnt.className = 'mark-count';
+    cnt.textContent = `${g.points.length} pt${g.points.length === 1 ? '' : 's'}`;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'mark-del';
+    del.title = 'Delete part';
+    del.innerHTML = '<svg><use href="#i-trash"/></svg>';
+    row.addEventListener('focusin', () => {
+      if (state.activeGroupId !== g.id) activateMarkGroup(g.id, { keepSelection: true });
+    });
+    row.addEventListener('click', (ev) => {
+      if (ev.target.closest('input,button')) return;
+      activateMarkGroup(g.id);
+    });
+    col.addEventListener('change', () => {
+      const v = normalizeMarksColor(col.value);
+      if (state.marks.groups.some((x) => x.id !== g.id && x.color.toLowerCase() === v.toLowerCase())) {
+        toast('Colour already used by another part');
+        col.value = g.color;
+        return;
+      }
+      g.color = v;
+      state.marksColor = v;
+      state.activeGroupId = g.id;
+      commitMarksHistory();
+      emitMarksChange();
+      updateMarksUI();
+      renderAll(); renderNow();
+    });
+    lab.addEventListener('input', () => {
+      g.label = lab.value;
+      if (g.id === state.activeGroupId && els.markLabelInput && document.activeElement !== els.markLabelInput) {
+        els.markLabelInput.value = g.label;
+      }
+    });
+    lab.addEventListener('change', () => {
+      g.label = lab.value;
+      commitMarksHistory();
+      emitMarksChange();
+      updateMarksUI();
+    });
+    del.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      deleteMarkGroup(g.id);
+    });
+    row.append(col, lab, cnt, del);
+    els.markGroupList.appendChild(row);
+  }
+}
+
+function updateMarkActiveOnly() {
+  if (!els.markGroupList) return;
+  $$('.mark-group-row', els.markGroupList).forEach((row) => {
+    row.classList.toggle('active', row.dataset.id === state.activeGroupId);
+  });
+  $$('.mark-swatch', els.markPalette || document).forEach((b) => {
+    b.classList.toggle('active', b.dataset.color.toLowerCase() === String(state.marksColor).toLowerCase());
+  });
+  updateMarkActiveControls();
+  updateMarksOptionsUI();
+  scheduleOverlay();
+}
+
+function updateMarksUI() {
+  if (!els.markPalette) return;
+  if (!state.marks) state.marks = emptyMarksDoc(markImageRef(), state.w, state.h);
+  normalizeMarksSelection();
+  renderMarkPalette();
+  renderMarkGroups();
+  updateMarkActiveControls();
+  updateMarksOptionsUI();
+  scheduleOverlay();
+}
+
+function transformMarks(fn, newW, newH, dropOutside = false) {
+  if (!state.marks || !Array.isArray(state.marks.groups)) return;
+  for (const g of state.marks.groups) {
+    const out = [];
+    for (const p of g.points) {
+      const [nx, ny] = fn(p[0], p[1]);
+      if (dropOutside && (nx < 0 || nx > 1 || ny < 0 || ny > 1)) continue;
+      out.push([round4(clamp(nx, 0, 1)), round4(clamp(ny, 0, 1))]);
+    }
+    g.points = out;
+  }
+  state.marks.groups = state.marks.groups.filter((g) => g.points.length);
+  state.marks.width = Math.round(newW);
+  state.marks.height = Math.round(newH);
+  markSelected = null; hoverMark = null;
+  normalizeMarksSelection();
+  updateMarksUI();
+  emitMarksChange();
+}
+
+function downloadMarksJson() {
+  const marks = getMarks();
+  if (!marks) { toast('No marks to save'); return null; }
+  marks.image = markImageRef() || marks.image || '';
+  downloadBlob(new Blob([JSON.stringify(marks, null, 2) + '\n'], { type: 'application/json' }), marksSidecarFilename());
+  toast('Marks saved · ' + marksSidecarFilename());
+  return marks;
+}
+
+async function importMarksFile(file) {
+  if (!file) return null;
+  try {
+    const data = JSON.parse(await file.text());
+    const m = setMarks(data);
+    toast(m ? 'Marks loaded' : 'Marks cleared');
+    return m;
+  } catch (err) {
+    toast('Not a valid marks JSON');
+    return null;
+  }
+}
+
+async function saveMarksSidecar(imagePath) {
+  const marks = getMarks();
+  if (!marks) { toast('No marks to save'); return null; }
+  const target = imagePath || state.imagePath || state.imageName || '';
+  if (!target) { toast('Image path is unknown — use Save JSON'); return null; }
+  try {
+    const res = await fetch(bridgeUrl('api/marks/save'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ image: target, marks })
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+    toast('Sidecar saved · ' + data.path);
+    return data;
+  } catch (err) {
+    toast('Sidecar save failed: ' + (err && err.message ? err.message : String(err)));
+    return null;
+  }
+}
+
+async function loadMarksSidecar(imagePath) {
+  const target = imagePath || state.imagePath || state.imageName || '';
+  if (!target) return null;
+  try {
+    const res = await fetch(bridgeUrl('api/marks/load?image=' + encodeURIComponent(target)), { cache: 'no-store' });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || !data.ok || !data.marks) return null;
+    setMarks(data.marks);
+    return getMarks();
+  } catch (err) {
+    return null;
+  }
+}
+
+/* ----------------------------------------------------------------- loupe --- */
+
+function hideLoupe() {
+  loupeLast = null;
+  if (els.loupe) els.loupe.hidden = true;
+}
+
+function updateLoupe(clientX, clientY, p) {
+  if (!els.loupe) return;
+  if (state.tool !== 'marks' || !p || !inDoc(p)) { hideLoupe(); return; }
+  loupeLast = { clientX, clientY, p: { x: p.x, y: p.y } };
+  const stageRect = els.stage.getBoundingClientRect();
+  const lw = 160, lh = 160;
+  const left = clamp(clientX - stageRect.left + 18, 6, Math.max(6, stageRect.width - lw - 6));
+  const top = clamp(clientY - stageRect.top + 18, 6, Math.max(6, stageRect.height - lh - 6));
+  els.loupe.style.left = left + 'px';
+  els.loupe.style.top = top + 'px';
+  els.loupe.hidden = false;
+  const lctx = els.loupe.getContext('2d');
+  lctx.setTransform(1, 0, 0, 1, 0, 0);
+  lctx.fillStyle = '#0b0d10';
+  lctx.fillRect(0, 0, lw, lh);
+  const srcSize = clamp(72 / (state.view.zoom || 1), 6, 400);
+  const sx = p.x - srcSize / 2, sy = p.y - srcSize / 2;
+  lctx.imageSmoothingEnabled = false;
+  lctx.drawImage(els.view, sx, sy, srcSize, srcSize, 0, 0, lw, lh);
+  if (state.marksVisible && state.marks && state.marks.groups) {
+    for (const g of state.marks.groups) {
+      for (const pt of g.points) {
+        const lx = (pt[0] * state.w - sx) / srcSize * lw;
+        const ly = (pt[1] * state.h - sy) / srcSize * lh;
+        if (lx < -8 || ly < -8 || lx > lw + 8 || ly > lh + 8) continue;
+        lctx.beginPath();
+        lctx.arc(lx, ly, 5, 0, Math.PI * 2);
+        lctx.fillStyle = g.color;
+        lctx.fill();
+        lctx.lineWidth = 1.5;
+        lctx.strokeStyle = 'rgba(11,13,16,.85)';
+        lctx.stroke();
+      }
+    }
+  }
+  lctx.strokeStyle = 'rgba(255,255,255,.85)';
+  lctx.lineWidth = 1;
+  lctx.beginPath();
+  lctx.moveTo(lw / 2 - 12, lh / 2); lctx.lineTo(lw / 2 + 12, lh / 2);
+  lctx.moveTo(lw / 2, lh / 2 - 12); lctx.lineTo(lw / 2, lh / 2 + 12);
+  lctx.stroke();
+}
+
+function refreshLoupe() {
+  if (!els.loupe || els.loupe.hidden) return;
+  if (state.tool !== 'marks') { hideLoupe(); return; }
+  if (loupeLast) updateLoupe(loupeLast.clientX, loupeLast.clientY, loupeLast.p);
+  else hideLoupe();
+}
+
 /* -------------------------------------------------------------- document io --- */
 
 function drawImageIntoLayer(layer, img, mode = 'contain') {
@@ -1083,10 +1886,12 @@ function drawImageIntoLayer(layer, img, mode = 'contain') {
   c.drawImage(img, x, y, w, h);
 }
 
-function newDocument(w, h, bg, image, layerName, pristine) {
+function newDocument(w, h, bg, image, layerName, pristine, imageName, imagePath) {
   state.w = Math.max(1, Math.round(w));
   state.h = Math.max(1, Math.round(h));
   state.bgColor = bg || '#1b1f25';
+  state.imageName = imageName || '';
+  state.imagePath = imagePath || '';
   state.selection = null;
   state.crop = null;
   state.transient = null;
@@ -1097,6 +1902,7 @@ function newDocument(w, h, bg, image, layerName, pristine) {
   const layer = makeLayer(layerName || 'Layer 1');
   if (image) drawImageIntoLayer(layer, image, 'native');
   state.layers.push(layer);
+  resetMarksForDocument(state.imageName, state.imagePath);
   state.pristine = !!pristine;
   state.dirty = false;
   gesture = null;
@@ -1117,6 +1923,8 @@ function newDocument(w, h, bg, image, layerName, pristine) {
   renderLayersPanel();
   syncLayerProps();
   updateHistoryUI();
+  updateMarksUI();
+  emitMarksChange();
 }
 
 function addLayerFromImage(img, name, mode = 'contain') {
@@ -1149,7 +1957,7 @@ async function openImageFile(file) {
   }
   URL.revokeObjectURL(url);
   const bg = state.bgColor || '#1b1f25';
-  newDocument(img.naturalWidth, img.naturalHeight, bg, img, file.name.replace(/\.[^.]+$/, '') || 'Image', false);
+  newDocument(img.naturalWidth, img.naturalHeight, bg, img, file.name.replace(/\.[^.]+$/, '') || 'Image', false, file.name, file.name);
   state.dirty = false;
   updateHistoryUI();
   toast(`Opened ${file.name} · ${img.naturalWidth}×${img.naturalHeight}`);
@@ -1216,7 +2024,7 @@ async function pasteImageFiles(files) {
 
 async function openImageFromSrc(src, name = 'Image') {
   const img = await loadImage(src);
-  newDocument(img.naturalWidth, img.naturalHeight, state.bgColor || '#1b1f25', img, name, false);
+  newDocument(img.naturalWidth, img.naturalHeight, state.bgColor || '#1b1f25', img, name, false, name, src);
   state.dirty = false;
   updateHistoryUI();
   return img;
@@ -1226,6 +2034,8 @@ function saveProject() {
   const data = {
     app: 'surface', version: VERSION, w: state.w, h: state.h,
     bgColor: state.bgColor, active: state.active,
+    imageName: state.imageName, imagePath: state.imagePath,
+    marks: getMarks(),
     layers: state.layers.map((l) => ({
       name: l.name, visible: l.visible, opacity: l.opacity, blend: l.blend,
       data: l.canvas.toDataURL('image/png')
@@ -1255,6 +2065,8 @@ async function openProjectFile(file) {
     const w = Math.max(1, Math.round(data.w || 1280));
     const h = Math.max(1, Math.round(data.h || 800));
     state.w = w; state.h = h; state.bgColor = data.bgColor || '#1b1f25';
+    state.imageName = data.imageName || '';
+    state.imagePath = data.imagePath || '';
     state.adjustments = defaultAdj();
     state.selection = null; state.crop = null; state.transient = null;
     state.nextId = 1;
@@ -1268,12 +2080,18 @@ async function openProjectFile(file) {
     });
     if (!state.layers.length) state.layers = [makeLayer('Layer 1')];
     state.active = clamp(data.active || 0, 0, state.layers.length - 1);
+    state.marks = data.marks ? normalizeMarksInput(data.marks) : emptyMarksDoc(state.imageName, state.imagePath);
+    state.activeGroupId = state.marks.groups.length ? state.marks.groups[0].id : null;
+    state.marksColor = state.marks.groups.length ? state.marks.groups[0].color : (state.marksColor || MARKS_PALETTE[0]);
+    markSelected = null; hoverMark = null;
+    state.marksVisible = true;
     state.pristine = false; state.dirty = false;
     resizeDocCanvases();
     initHistory();
     updateCanvasColorInputs(); updateAdjustUI(); showCropBar(false); hideTextBar();
     fitView(); updateDocInfo(); updateEmptyHint(); renderNow();
     renderLayersPanel(); syncLayerProps(); updateHistoryUI();
+    updateMarksUI(); emitMarksChange();
     toast('Project opened');
   } catch (err) {
     toast('Project failed to open');
@@ -1355,6 +2173,8 @@ function setTool(tool) {
   if (tool !== 'text') hideTextBar();
   if (tool !== 'crop') showCropBar(false);
   if (tool === 'crop' && state.crop) showCropBar(true);
+  if (tool === 'marks') { switchPanel('marks'); updateMarksUI(); }
+  else hideLoupe();
   scheduleOverlay();
 }
 
@@ -1893,6 +2713,7 @@ function showCropBar(on) {
 function applyCrop() {
   const c = state.crop;
   if (!c || c.w < 1 || c.h < 1) return;
+  const oldW = state.w, oldH = state.h;
   const nw = Math.max(1, Math.round(c.w));
   const nh = Math.max(1, Math.round(c.h));
   const ox = Math.round(c.x), oy = Math.round(c.y);
@@ -1902,6 +2723,7 @@ function applyCrop() {
     return { ...l, canvas: nc };
   });
   state.w = nw; state.h = nh;
+  transformMarks((x, y) => [(x * oldW - ox) / nw, (y * oldH - oy) / nh], nw, nh, true);
   state.selection = null;
   state.crop = null;
   state.adjustments = defaultAdj();
@@ -2022,6 +2844,7 @@ function flipImage(axis) {
     c.drawImage(l.canvas, 0, 0);
     return { ...l, canvas: nc };
   });
+  transformMarks((x, y) => axis === 'h' ? [1 - x, y] : [x, 1 - y], state.w, state.h, false);
   state.pristine = false;
   renderAll(); renderNow();
   commitHistory();
@@ -2038,6 +2861,7 @@ function rotateImage() {
     return { ...l, canvas: nc };
   });
   state.w = nw; state.h = nh;
+  transformMarks((x, y) => [1 - y, x], nw, nh, false);
   state.selection = null;
   state.crop = null;
   state.adjustments = defaultAdj();
@@ -2080,6 +2904,12 @@ function cancelGesture() {
     ctx.drawImage(g.base, 0, 0);
   }
   if (g.type === 'move' && g.sel) state.selection = g.sel;
+  if (g.type === 'marks-drag' && g.orig) {
+    const grp = findMarkGroup(g.groupId);
+    if (grp && grp.points[g.index]) grp.points[g.index] = [g.orig[0], g.orig[1]];
+    normalizeMarksSelection();
+    updateMarksUI();
+  }
   state.transient = null;
   gesture = null;
   hover = null;
@@ -2195,6 +3025,26 @@ function onPointerDown(e) {
       scheduleOverlay();
       break;
     }
+    case 'marks': {
+      if (!state.marksVisible) { toast('Markers are hidden — show them to edit'); break; }
+      const hit = findMarkAt(p);
+      if (hit) {
+        const grp = findMarkGroup(hit.groupId);
+        state.activeGroupId = hit.groupId;
+        if (grp) state.marksColor = grp.color;
+        markSelected = { groupId: hit.groupId, index: hit.index };
+        const pt = grp.points[hit.index];
+        gesture = {
+          type: 'marks-drag', pointerId: e.pointerId, groupId: hit.groupId,
+          index: hit.index, start: p, orig: [pt[0], pt[1]], moved: false
+        };
+        updateMarkActiveOnly();
+        scheduleOverlay();
+      } else {
+        addMarkAt(p);
+      }
+      break;
+    }
     default:
       break;
   }
@@ -2237,8 +3087,17 @@ function onPointerMove(e) {
   updatePos(p);
   if (!gesture) {
     const wasHover = hover;
-    hover = (inDoc(p) && (state.tool === 'brush' || state.tool === 'eraser')) ? p : null;
-    if (hover || wasHover) scheduleOverlay();
+    const wasHoverMark = hoverMark;
+    hover = inDoc(p) ? p : null;
+    if (state.tool === 'marks') {
+      hoverMark = (hover && state.marksVisible) ? findMarkAt(p) : null;
+      if (hover) updateLoupe(e.clientX, e.clientY, p);
+      else hideLoupe();
+    } else {
+      hoverMark = null;
+      hideLoupe();
+    }
+    if (hover || wasHover || hoverMark || wasHoverMark) scheduleOverlay();
     return;
   }
   if (e.pointerId !== gesture.pointerId) return;
@@ -2320,6 +3179,19 @@ function onPointerMove(e) {
         state.fg = c;
         els.fgColor.value = c;
       }
+      break;
+    }
+    case 'marks-drag': {
+      const grp = findMarkGroup(g.groupId);
+      if (!grp || !grp.points[g.index]) break;
+      const nx = round4(clamp(p.x / state.w, 0, 1));
+      const ny = round4(clamp(p.y / state.h, 0, 1));
+      if (grp.points[g.index][0] !== nx || grp.points[g.index][1] !== ny) g.moved = true;
+      grp.points[g.index] = [nx, ny];
+      markSelected = { groupId: g.groupId, index: g.index };
+      hoverMark = null;
+      updateLoupe(e.clientX, e.clientY, p);
+      scheduleOverlay();
       break;
     }
     default:
@@ -2426,6 +3298,17 @@ function onPointerUp(e) {
       gesture = null;
       break;
     }
+    case 'marks-drag': {
+      gesture = null;
+      if (g.moved) {
+        commitMarksHistory();
+        emitMarksChange();
+        updateMarksUI();
+      }
+      renderAll(); renderNow();
+      if (inDoc(p)) updateLoupe(e.clientX, e.clientY, p);
+      break;
+    }
     default:
       gesture = null;
       break;
@@ -2443,10 +3326,19 @@ function onPointerCancel(e) {
 /* -------------------------------------------------------------- export/pdf --- */
 
 let exportFormat = 'png';
+function updateExportMarksName() {
+  if (!els.exportMarksName) return;
+  const raw = (els.exportName.value.trim() || 'surface').replace(/[\\/:*?"<>|]+/g, '_') || 'surface';
+  els.exportMarksName.textContent = `${raw}.marks.json`;
+}
 function openExportDialog() {
   els.exportName.value = 'surface';
   els.exportFormat.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.format === exportFormat));
   els.qualityField.hidden = exportFormat === 'png';
+  const hasMarks = !!getMarks();
+  els.exportMarksRow.hidden = !hasMarks;
+  if (hasMarks) els.exportMarks.checked = true;
+  updateExportMarksName();
   els.modalExportOpen = true;
   els['modal-export'].hidden = false;
 }
@@ -2463,11 +3355,196 @@ function doExport() {
   const done = (blob) => {
     if (!blob) { toast('Export failed'); return; }
     downloadBlob(blob, `${name}.${ext}`);
+    if (!els.exportMarksRow.hidden && els.exportMarks && els.exportMarks.checked) {
+      const marks = getMarks();
+      if (marks) {
+        marks.image = `${name}.${ext}`;
+        marks.width = state.w;
+        marks.height = state.h;
+        downloadBlob(new Blob([JSON.stringify(marks, null, 2) + '\n'], { type: 'application/json' }), `${name}.marks.json`);
+      }
+    }
     closeExportDialog();
-    toast(`Exported ${name}.${ext}`);
+    toast(els.exportMarks && !els.exportMarksRow.hidden && els.exportMarks.checked
+      ? `Exported ${name}.${ext} + ${name}.marks.json` : `Exported ${name}.${ext}`);
   };
   if (fmt === 'png') c.toBlob(done, 'image/png');
   else c.toBlob(done, mime, quality);
+}
+
+/* ------------------------------------------------------------- split masks --- */
+
+let splitPlanData = null;
+let splitBusy = false;
+
+function escapeHtml(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  }[c]));
+}
+
+async function fetchSplit(dryRun) {
+  const marks = getMarks();
+  if (!marks) throw new Error('Place at least one mark first');
+  const payload = {
+    image: flattenToCanvas(true).toDataURL('image/png'),
+    imageName: state.imageName || (String(state.imagePath || '').split(/[\\/]/).pop()) || 'concept.png',
+    marks,
+    style_prompt: els.splitStylePrompt.value.trim(),
+    extra_prompt: els.splitExtraPrompt.value.trim(),
+    dry_run: !!dryRun,
+    force: !!els.splitForce.checked,
+    want_data: !dryRun
+  };
+  const res = await fetch(bridgeUrl('api/split_by_masks'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  });
+  let data = null;
+  try { data = await res.json(); } catch (err) { data = null; }
+  if (!res.ok || !data) throw new Error((data && data.error) || ('HTTP ' + res.status));
+  return data;
+}
+
+function renderSplitPlan(data) {
+  if (!els.splitPlan) return;
+  els.splitPlan.innerHTML = '';
+  const parts = (data && data.parts) || [];
+  if (!parts.length) {
+    els.splitPlan.innerHTML = '<div class="note">' + escapeHtml((data && data.errors && data.errors.join('; ')) || 'No parts in plan.') + '</div>';
+    return;
+  }
+  const legend = document.createElement('div');
+  legend.className = 'split-legend';
+  for (const p of parts) {
+    const sp = document.createElement('span');
+    sp.innerHTML = `<i style="background:${escapeHtml(p.color)}"></i>${escapeHtml(p.label)}`;
+    legend.appendChild(sp);
+  }
+  els.splitPlan.appendChild(legend);
+  for (const p of parts) {
+    const item = document.createElement('div');
+    item.className = 'split-part';
+    const chip = document.createElement('span');
+    chip.className = 'chip';
+    chip.style.background = p.color;
+    const info = document.createElement('div');
+    info.className = 'info';
+    const name = document.createElement('div');
+    name.className = 'name';
+    name.textContent = `${p.label} · ${String(p.color)} · ${(p.points || []).length} pt${(p.points || []).length === 1 ? '' : 's'}`;
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const bits = [];
+    if (p.target) bits.push('target: ' + p.target);
+    if (p.bbox) bits.push('bbox: [' + p.bbox.join(', ') + ']');
+    if (p.error) bits.push('ERROR: ' + p.error);
+    if (p.images && p.images.length) bits.push('saved: ' + p.images.join(', '));
+    meta.textContent = bits.join(' · ');
+    const details = document.createElement('details');
+    const summary = document.createElement('summary');
+    summary.textContent = 'Prompt';
+    const pre = document.createElement('pre');
+    pre.textContent = p.prompt || '';
+    details.append(summary, pre);
+    info.append(name, meta, details);
+    item.append(chip, info);
+    if (p.images_data && p.images_data.length) {
+      const thumb = document.createElement('div');
+      thumb.className = 'thumb';
+      const img = document.createElement('img');
+      img.src = p.images_data[0];
+      img.alt = p.label || 'part';
+      thumb.appendChild(img);
+      item.appendChild(thumb);
+    }
+    els.splitPlan.appendChild(item);
+  }
+  if (data && data.errors && data.errors.length) {
+    const err = document.createElement('div');
+    err.className = 'note';
+    err.textContent = 'Errors: ' + data.errors.join(' | ');
+    els.splitPlan.appendChild(err);
+  }
+}
+
+function openSplitDialog() {
+  if (!els['modal-split']) return;
+  if (!getMarks()) { toast('Place at least one mark first'); return; }
+  els['modal-split'].hidden = false;
+  els.splitMsg.textContent = '';
+  els.splitPlan.innerHTML = '';
+  splitPlanData = null;
+  requestSplitPlan();
+}
+
+function closeSplitDialog() {
+  if (splitBusy) return;
+  els['modal-split'].hidden = true;
+}
+
+async function requestSplitPlan() {
+  if (splitBusy) return;
+  splitBusy = true;
+  splitPlanData = null;
+  els.splitGenerate.disabled = true;
+  els.splitRefresh.disabled = true;
+  els.splitMsg.textContent = 'Building plan (dry run, no generation)…';
+  els.splitPlan.innerHTML = '';
+  try {
+    const data = await fetchSplit(true);
+    splitPlanData = data;
+    renderSplitPlan(data);
+    if (data.ok) {
+      els.splitMsg.textContent = `${data.parts.length} part(s) planned · out: ${data.out_dir}. Confirm with “Generate parts” — this uses the Gemini/banana bridge and may spend quota.`;
+      els.splitGenerate.disabled = false;
+    } else {
+      els.splitMsg.textContent = 'Plan error: ' + (data.errors || []).join(' | ');
+      els.splitGenerate.disabled = true;
+    }
+  } catch (err) {
+    splitPlanData = null;
+    els.splitMsg.textContent = 'Split by masks is unavailable: ' + (err && err.message ? err.message : String(err)) +
+      ' — start Surface with server.py (`run.bat`) or set the Banana bridge.';
+    els.splitGenerate.disabled = true;
+  } finally {
+    splitBusy = false;
+    els.splitRefresh.disabled = false;
+  }
+}
+
+async function generateSplitParts() {
+  if (splitBusy) return;
+  if (!splitPlanData || !splitPlanData.ok) { toast('Plan is not ready'); return; }
+  if (!getMarks()) { toast('Place at least one mark first'); return; }
+  splitBusy = true;
+  els.splitGenerate.disabled = true;
+  els.splitRefresh.disabled = true;
+  els.splitCancel.disabled = true;
+  els.splitGenerate.classList.add('busy');
+  els.splitMsg.textContent = 'Generating parts through the Surface Banana bridge…';
+  try {
+    const data = await fetchSplit(false);
+    splitPlanData = data;
+    renderSplitPlan(data);
+    const okParts = (data.parts || []).filter((p) => p.images && p.images.length).length;
+    if (data.ok) {
+      els.splitMsg.textContent = `Generated ${okParts} part(s) · saved to ${data.out_dir}`;
+      toast(`Split by masks · ${okParts} part(s) ready`);
+    } else {
+      els.splitMsg.textContent = `Generated ${okParts} part(s), errors: ${(data.errors || []).join(' | ')}`;
+      toast('Split by masks finished with errors');
+    }
+  } catch (err) {
+    els.splitMsg.textContent = 'Generation failed: ' + (err && err.message ? err.message : String(err));
+    toast('Split by masks failed');
+  } finally {
+    splitBusy = false;
+    els.splitCancel.disabled = false;
+    els.splitRefresh.disabled = false;
+    els.splitGenerate.classList.remove('busy');
+    els.splitGenerate.disabled = !(splitPlanData && splitPlanData.ok);
+  }
 }
 
 /* ------------------------------------------------------------- UI helpers --- */
@@ -2746,6 +3823,46 @@ function setupEvents() {
   // panels
   $$('.panel-tabs button').forEach((b) => b.addEventListener('click', () => switchPanel(b.dataset.tab)));
 
+  // marks
+  if (els.markColorChip) els.markColorChip.addEventListener('click', () => switchPanel('marks'));
+  if (els.markLabelInput) {
+    els.markLabelInput.addEventListener('input', () => {
+      const g = activeMarkGroup();
+      if (!g) return;
+      g.label = els.markLabelInput.value;
+      const rowInput = els.markGroupList && els.markGroupList.querySelector(`.mark-group-row[data-id="${g.id}"] .mark-label`);
+      if (rowInput) rowInput.value = g.label;
+    });
+    els.markLabelInput.addEventListener('change', () => {
+      const g = activeMarkGroup();
+      if (!g) return;
+      g.label = els.markLabelInput.value;
+      commitMarksHistory();
+      emitMarksChange();
+      updateMarksUI();
+    });
+  }
+  els.markClearGroup.addEventListener('click', () => { if (state.activeGroupId) clearMarkGroup(state.activeGroupId); });
+  els.markDeleteGroup.addEventListener('click', () => { if (state.activeGroupId) deleteMarkGroup(state.activeGroupId); });
+  els.marksVisibleBtn.addEventListener('click', toggleMarksVisible);
+  els.marksShowToggle.addEventListener('click', toggleMarksVisible);
+  els.marksClearAll.addEventListener('click', () => {
+    if (!getMarks()) { toast('No marks to clear'); return; }
+    clearMarks();
+    updateMarksUI();
+    toast('All marks cleared');
+  });
+  els.marksExportBtn.addEventListener('click', downloadMarksJson);
+  els.marksImportBtn.addEventListener('click', () => els.fileMarks.click());
+  els.fileMarks.addEventListener('change', async () => {
+    const f = els.fileMarks.files && els.fileMarks.files[0];
+    els.fileMarks.value = '';
+    await importMarksFile(f);
+  });
+  els.marksSidecarBtn.addEventListener('click', () => saveMarksSidecar());
+  els.marksSplitBtn.addEventListener('click', openSplitDialog);
+  els.marksSplitBtn2.addEventListener('click', openSplitDialog);
+
   // layers
   els.btnAddLayer.addEventListener('click', addLayer);
   els.btnDupLayer.addEventListener('click', duplicateLayer);
@@ -2825,10 +3942,15 @@ function setupEvents() {
     exportFormat = b.dataset.format;
     $$('#exportFormat button').forEach((x) => x.classList.toggle('on', x === b));
     els.qualityField.hidden = exportFormat === 'png';
+    updateExportMarksName();
   });
   els.exportQuality.addEventListener('input', () => { els.exportQualityVal.textContent = els.exportQuality.value; });
+  els.exportName.addEventListener('input', updateExportMarksName);
   els.helpClose.addEventListener('click', () => { els['modal-help'].hidden = true; });
   $$('.modal').forEach((m) => m.addEventListener('click', (ev) => { if (ev.target === m) m.hidden = true; }));
+  els.splitCancel.addEventListener('click', closeSplitDialog);
+  els.splitRefresh.addEventListener('click', () => requestSplitPlan());
+  els.splitGenerate.addEventListener('click', generateSplitParts);
 
   // files
   els.fileOpen.addEventListener('change', async () => {
@@ -2852,13 +3974,27 @@ function setupEvents() {
   els.stage.addEventListener('pointermove', onPointerMove);
   els.stage.addEventListener('pointerup', onPointerUp);
   els.stage.addEventListener('pointercancel', onPointerCancel);
-  els.stage.addEventListener('pointerleave', () => { if (!gesture) { hover = null; updatePos(null); scheduleOverlay(); } });
+  els.stage.addEventListener('pointerleave', () => {
+    if (!gesture) { hover = null; hoverMark = null; updatePos(null); hideLoupe(); scheduleOverlay(); }
+  });
   els.stage.addEventListener('wheel', (ev) => {
     ev.preventDefault();
     const factor = Math.exp(-ev.deltaY * (ev.ctrlKey ? 0.01 : 0.0015));
     zoomAt(ev.clientX, ev.clientY, factor);
+    if (state.tool === 'marks') {
+      const p = toDoc(ev.clientX, ev.clientY);
+      if (inDoc(p)) updateLoupe(ev.clientX, ev.clientY, p);
+      else hideLoupe();
+    }
   }, { passive: false });
-  els.stage.addEventListener('contextmenu', (ev) => ev.preventDefault());
+  els.stage.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+    if (state.tool !== 'marks') return;
+    const p = toDoc(ev.clientX, ev.clientY);
+    if (!inDoc(p)) return;
+    const hit = findMarkAt(p);
+    if (hit) deleteMarkAt(hit.groupId, hit.index);
+  });
   els.stage.addEventListener('dragover', (ev) => { ev.preventDefault(); });
   els.stage.addEventListener('drop', async (ev) => {
     ev.preventDefault();
@@ -2951,6 +4087,17 @@ function onKeyDown(ev) {
     if (k === 's') { ev.preventDefault(); openExportDialog(); return; }
   }
   if (ev.key === 'Enter' && state.tool === 'crop' && state.crop) { ev.preventDefault(); applyCrop(); return; }
+  if (state.tool === 'marks' && (ev.key === 'Delete' || ev.key === 'Backspace')) {
+    ev.preventDefault();
+    let hit = markSelected;
+    const selGroup = hit ? findMarkGroup(hit.groupId) : null;
+    if (!hit || !selGroup || hit.index < 0 || hit.index >= selGroup.points.length) {
+      hit = hoverMark || (hover ? findMarkAt(hover) : null);
+    }
+    if (hit) deleteMarkAt(hit.groupId, hit.index);
+    else toast('Select a point to delete');
+    return;
+  }
   if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); clearSelectionPixels(); return; }
   if (ev.key === '[') {
     state.brush.size = clamp(state.brush.size - (state.brush.size > 10 ? 5 : 1), 1, 200);
@@ -2967,6 +4114,25 @@ function onKeyDown(ev) {
     return;
   }
   if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+    if (state.tool === 'marks' && markSelected) {
+      const g = findMarkGroup(markSelected.groupId);
+      if (g && g.points[markSelected.index]) {
+        ev.preventDefault();
+        const d = ev.shiftKey ? 10 : 1;
+        const dx = ev.key === 'ArrowLeft' ? -d : ev.key === 'ArrowRight' ? d : 0;
+        const dy = ev.key === 'ArrowUp' ? -d : ev.key === 'ArrowDown' ? d : 0;
+        const pt = g.points[markSelected.index];
+        g.points[markSelected.index] = [
+          round4(clamp(pt[0] + dx / state.w, 0, 1)),
+          round4(clamp(pt[1] + dy / state.h, 0, 1))
+        ];
+        commitMarksHistory();
+        emitMarksChange();
+        updateMarksUI();
+        renderAll(); renderNow();
+        return;
+      }
+    }
     const layer = activeLayer();
     if (!layer) return;
     ev.preventDefault();
@@ -3083,7 +4249,17 @@ function boot() {
     applyText,
     bucketFill,
     copySelection,
-    pasteClipboard
+    pasteClipboard,
+    getMarks,
+    setMarks,
+    clearMarks,
+    onMarksChange,
+    downloadMarksJson,
+    importMarksFile,
+    saveMarksSidecar,
+    loadMarksSidecar,
+    updateMarksUI,
+    openSplitDialog
   };
   window.__surfaceReady = true;
 }

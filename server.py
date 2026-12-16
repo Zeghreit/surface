@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Surface — local server and Gemini Nano Banana bridge.
 
-Serves the self-contained editor from this folder and exposes two JSON routes:
+Serves the self-contained editor from this folder and exposes JSON routes:
 
   GET  /api/health   -> {ok, version, banana: {ready, mode, label, detail}}
   POST /api/banana   -> {prompt, image?: dataURL} -> {ok, image: dataURL, text}
+  GET  /api/marks/load?image=<path> -> {ok, marks, sidecar} (404 when absent)
+  POST /api/marks/save {image|name+out_dir, marks} -> {ok, path, marks}
+  POST /api/split_by_masks {image, marks, out_dir?, style_prompt?, extra_prompt?,
+                            model?, options?, dry_run?, force?, want_data?}
 
 The Banana bridge has three modes:
   assetforge  uses AssetForge's logged-in Gemini web session (AF Chrome profile)
@@ -285,6 +289,128 @@ def banana_edit(prompt: str, image_data_url: str | None) -> dict:
     return {"ok": True, "image": image, "text": text, "mode": mode, "model": gemini_model() if mode == "gemini-api" else ""}
 
 
+def resolve_image_path(image: str, base_dir: str | Path | None = None) -> Path:
+    """Resolve an image path passed over HTTP (absolute, relative, /output/...)."""
+    s = str(image or "").strip()
+    if not s:
+        raise ValueError("image path is required")
+    if s.startswith("data:"):
+        raise ValueError("a data URL is not a path")
+    p = Path(s).expanduser()
+    candidates = [p]
+    if not p.is_absolute():
+        if base_dir:
+            candidates.append(Path(base_dir) / p)
+        candidates.extend([ROOT / p, ROOT.parent / "assetforge" / p, Path.cwd() / p])
+    elif s.startswith("/output/") or s.startswith("\\output\\"):
+        af = af_dir()
+        if af:
+            candidates.append(af / s.lstrip("/\\"))
+    for c in candidates:
+        try:
+            if c.exists():
+                return c.resolve()
+        except OSError:
+            pass
+    raise FileNotFoundError(f"image not found: {s}")
+
+
+def _marks_sidecar_save(image: str, marks, out_dir: str = "", name: str = "") -> dict:
+    import surface_marks  # lazy: marks support is independent of the editor static files
+    if image:
+        try:
+            p = resolve_image_path(image)
+        except FileNotFoundError:
+            if out_dir and name:
+                target = Path(out_dir).expanduser()
+                if not target.is_absolute():
+                    target = ROOT / target
+                target.mkdir(parents=True, exist_ok=True)
+                sidecar = surface_marks.sidecar_path_for(target / name)
+                doc = surface_marks.validate_marks(marks)
+                doc["image"] = doc["image"] or name
+                sidecar.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                return {"ok": True, "path": str(sidecar), "image": str(target / name), "marks": surface_marks.load_marks(sidecar)}
+            raise
+    elif out_dir and name:
+        target = Path(out_dir).expanduser()
+        if not target.is_absolute():
+            target = ROOT / target
+        target.mkdir(parents=True, exist_ok=True)
+        sidecar = surface_marks.sidecar_path_for(target / name)
+        doc = surface_marks.validate_marks(marks)
+        doc["image"] = doc["image"] or name
+        sidecar.write_text(json.dumps(doc, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return {"ok": True, "path": str(sidecar), "image": str(target / name), "marks": surface_marks.load_marks(sidecar)}
+    else:
+        raise ValueError("image path (or name + out_dir) is required")
+    sidecar = surface_marks.save_marks_sidecar(p, marks)
+    return {"ok": True, "path": str(sidecar), "image": str(p), "marks": surface_marks.load_marks(sidecar)}
+
+
+def _split_request(body: dict) -> dict:
+    import split_by_masks
+    dry_run = bool(body.get("dry_run"))
+    want_data = bool(body.get("want_data"))
+    image = body.get("image")
+    if not isinstance(image, str) or not image.strip():
+        raise ValueError("image (path or data URL) is required")
+    marks = body.get("marks")
+    if marks is None:
+        marks = body.get("marksPath")
+    if marks is None:
+        raise ValueError("marks (canonical object or path) is required")
+    out_dir = body.get("out_dir") or ""
+    if isinstance(out_dir, str) and out_dir.strip():
+        od = Path(out_dir).expanduser()
+        if not od.is_absolute():
+            od = ROOT / od
+        out_dir = str(od)
+    else:
+        out_dir = ""
+    temp_dir = None
+    try:
+        if image.startswith("data:"):
+            mime, raw = parse_data_url(image)
+            ext = MIME_EXT.get(mime, ".png")
+            name = str(body.get("imageName") or "image").replace("\\", "/").split("/")[-1]
+            stem = Path(name).stem or "image"
+            stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._") or "image"
+            temp_dir = Path(tempfile.mkdtemp(prefix="surface_split_"))
+            img_path = temp_dir / (stem + ext)
+            img_path.write_bytes(raw)
+            if not out_dir:
+                out_dir = str(ROOT / "out" / "split" / stem)
+        else:
+            img_path = resolve_image_path(image)
+        options = body.get("options")
+        if options is not None and not isinstance(options, dict):
+            raise ValueError("options must be a JSON object")
+        result = split_by_masks.split_by_masks(
+            str(img_path), marks=marks, out_dir=(out_dir or None),
+            style_prompt=str(body.get("style_prompt") or ""),
+            extra_prompt=str(body.get("extra_prompt") or ""),
+            model=body.get("model"),
+            options=options,
+            dry_run=dry_run, force=bool(body.get("force")),
+        )
+        if want_data:
+            for part in result.get("parts") or []:
+                data_urls = []
+                for p in part.get("images") or []:
+                    try:
+                        raw = Path(p).read_bytes()
+                        data_urls.append("data:image/png;base64," + base64.b64encode(raw).decode("ascii"))
+                    except Exception:
+                        pass
+                if data_urls:
+                    part["images_data"] = data_urls
+        return result
+    finally:
+        if temp_dir is not None:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "Surface/" + VERSION
 
@@ -325,9 +451,28 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self) -> None:
-        path = urllib.parse.urlsplit(self.path).path
+        split = urllib.parse.urlsplit(self.path)
+        path = split.path
         if path == "/api/health":
             self._json(200, {"ok": True, "version": VERSION, "banana": banana_health()})
+            return
+        if path == "/api/marks/load":
+            try:
+                q = urllib.parse.parse_qs(split.query)
+                image = (q.get("image") or [""])[0]
+                if not image:
+                    raise ValueError("image query parameter is required")
+                p = resolve_image_path(image)
+                import surface_marks
+                sidecar = surface_marks.sidecar_path_for(p)
+                if not sidecar.exists():
+                    self._json(404, {"ok": False, "error": "sidecar not found", "image": str(p), "sidecar": str(sidecar)})
+                    return
+                self._json(200, {"ok": True, "image": str(p), "sidecar": str(sidecar), "marks": surface_marks.load_marks(sidecar)})
+            except (ValueError, FileNotFoundError) as e:
+                self._json(404, {"ok": False, "error": str(e)})
+            except Exception as e:
+                self._json(500, {"ok": False, "error": str(e)[:2000]})
             return
         if path == "/favicon.ico":
             self.send_response(204)
@@ -341,7 +486,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urllib.parse.urlsplit(self.path).path
-        if path != "/api/banana":
+        if path not in ("/api/banana", "/api/marks/save", "/api/split_by_masks"):
             self._json(404, {"ok": False, "error": "unknown route"})
             return
         try:
@@ -349,17 +494,27 @@ class Handler(BaseHTTPRequestHandler):
             if length <= 0 or length > MAX_BODY:
                 raise ValueError("request body is missing or too large")
             body = json.loads(self.rfile.read(length).decode("utf-8"))
-            prompt = str(body.get("prompt") or "").strip()
-            if not prompt:
-                raise ValueError("prompt is required")
-            if len(prompt) > 4000:
-                raise ValueError("prompt is too long")
-            image = body.get("image")
-            if image is not None and not isinstance(image, str):
-                raise ValueError("image must be a data URL string")
-            result = banana_edit(prompt, image)
+            if not isinstance(body, dict):
+                raise ValueError("JSON body must be an object")
+            if path == "/api/banana":
+                prompt = str(body.get("prompt") or "").strip()
+                if not prompt:
+                    raise ValueError("prompt is required")
+                if len(prompt) > 4000:
+                    raise ValueError("prompt is too long")
+                image = body.get("image")
+                if image is not None and not isinstance(image, str):
+                    raise ValueError("image must be a data URL string")
+                result = banana_edit(prompt, image)
+            elif path == "/api/marks/save":
+                result = _marks_sidecar_save(
+                    str(body.get("image") or ""), body.get("marks"),
+                    str(body.get("out_dir") or ""), str(body.get("name") or ""),
+                )
+            else:
+                result = _split_request(body)
             self._json(200, result)
-        except ValueError as e:
+        except (ValueError, FileNotFoundError) as e:
             self._json(400, {"ok": False, "error": str(e)})
         except Exception as e:
             self._json(500, {"ok": False, "error": str(e)[:3000]})

@@ -285,6 +285,48 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
 #bananaMsg { font-family: var(--mono); font-size: 10px; line-height: 1.55; color: var(--text-dim);
   white-space: pre-wrap; word-break: break-word; min-height: 16px; }
 .note { font-size: 11px; line-height: 1.5; color: var(--text-dim); }
+.mono { font-family: var(--mono); font-size: 10px; }
+
+/* ---------------------------------------------------------------- marks --- */
+.mark-chip { width: 26px; height: 26px; border: var(--rule) solid var(--line); border-radius: 0; padding: 0; flex: none; background: #39ff14; cursor: pointer; }
+.mark-palette { display: flex; flex-wrap: wrap; gap: 6px; }
+.mark-swatch { width: 34px; height: 34px; flex: none; border: var(--rule) solid var(--line); border-radius: 0; padding: 0; cursor: pointer; position: relative; }
+.mark-swatch:hover { border-color: var(--text); }
+.mark-swatch.active { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-mode); }
+.mark-groups { display: flex; flex-direction: column; gap: 4px; }
+.mark-group-row { display: grid; grid-template-columns: 30px 1fr auto auto; align-items: center; gap: 6px; padding: 5px 6px;
+  background: var(--panel2); border: var(--rule) solid var(--line); cursor: pointer; }
+.mark-group-row.active { border-left: 3px solid var(--accent-mode); padding-left: 4px; background: #222831; }
+.mark-group-row .mark-color { width: 28px; height: 28px; padding: 1px; background: var(--panel2); border: var(--rule) solid var(--line); border-radius: 0; cursor: pointer; }
+.mark-group-row .mark-label { min-height: 30px; padding: 4px 6px; font-size: 12px; width: 100%; min-width: 0; }
+.mark-group-row .mark-count { font-family: var(--mono); font-size: 9px; letter-spacing: .05em; color: var(--text-dim); white-space: nowrap; }
+.mark-group-row .mark-del { width: 28px; height: 28px; padding: 0; display: inline-flex; align-items: center; justify-content: center;
+  background: transparent; border: var(--rule) solid var(--line); color: var(--text-dim); cursor: pointer; }
+.mark-group-row .mark-del:hover { color: var(--danger); border-color: var(--danger); }
+.mark-group-row .mark-del svg { width: 14px; height: 14px; }
+#markActiveControls .field { margin: 0; }
+#markActiveControls { background: var(--panel2); border: var(--rule) solid var(--line); border-left: 3px solid var(--accent-mode); padding: 8px; }
+#markActiveInfo { margin-top: 8px; }
+#loupe { position: absolute; z-index: 12; width: 160px; height: 160px; pointer-events: none;
+  background: var(--bg); border: var(--rule) solid var(--line); box-shadow: 0 8px 24px rgb(0 0 0 / .55);
+  image-rendering: pixelated; }
+.split-dialog { width: min(640px, 100%); }
+.split-plan { display: flex; flex-direction: column; gap: 6px; max-height: 42vh; overflow-y: auto; }
+.split-part { display: flex; align-items: flex-start; gap: 8px; padding: 8px; background: var(--panel2); border: var(--rule) solid var(--line); }
+.split-part .chip { width: 16px; height: 16px; flex: none; border: 1px solid #fff; margin-top: 2px; }
+.split-part .info { flex: 1; min-width: 0; }
+.split-part .name { font-size: 12px; font-weight: 650; }
+.split-part .meta { font-family: var(--mono); font-size: 9px; color: var(--text-dim); letter-spacing: .04em; margin-top: 2px; word-break: break-all; }
+.split-part .thumb { width: 64px; height: 64px; flex: none; border: var(--rule) solid var(--line); background: #0b0d10; }
+.split-part .thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.split-part details { margin-top: 6px; }
+.split-part summary { font-family: var(--mono); font-size: 9px; color: var(--text-dim); cursor: pointer; text-transform: uppercase; letter-spacing: .08em; }
+.split-part pre { margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 10px;
+  line-height: 1.5; color: var(--text-dim); max-height: 120px; overflow-y: auto; background: var(--bg); padding: 6px; border: var(--rule) solid var(--line); }
+.split-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 2px; }
+.split-legend span { display: inline-flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 9px;
+  letter-spacing: .04em; color: var(--text-dim); text-transform: uppercase; }
+.split-legend i { width: 10px; height: 10px; border: 1px solid #fff; display: inline-block; }
 
 /* --------------------------------------------------------------- dialogs --- */
 .modal { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center;

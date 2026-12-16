@@ -2,6 +2,8 @@
 
 Surface — плагин-редактор изображений для **Kubik**: собственный канвас, базовые
 инструменты Photoshop-уровня, слои и редактирование промптом через Gemini **Nano Banana**.
+С версии с Marks: цветная разметка концепта по частям, перенос marks в JSON/sidecar
+и инструмент `split_by_masks` — генерация концепта каждой отдельной части по меткам.
 UI собран на дизайн-коде Kubik (`design-system/tokens.css`): нулевые радиусы, один
 срезанный угол, стеклянные панели, Archivo + Geist Mono, сигнальный `#ff5230`,
 акцент меняется по группе инструмента.
@@ -54,10 +56,11 @@ run.bat
   переставить, слить вниз, изменить opacity и blend mode.
 - Инструменты: Brush, Eraser, Paint bucket, Gradient, Line, Rectangle, Ellipse,
   Text, Move (слой или выделенные пиксели), Rectangular select, Eyedropper, Crop,
-  Pan, Zoom. Shift ограничивает фигуры, `[`/`]` меняют размер кисти.
+  Pan, Zoom, **Marks** (цветная разметка частей, клавиша `K`). Shift ограничивает фигуры, `[`/`]` меняют размер кисти.
 - Правки: Brightness / Contrast / Saturation / Hue / Blur с живым превью и Apply,
   быстрые Invert / Grayscale, Flip H/V и Rotate 90° для всего изображения.
-- Undo/Redo (снимки состояния, до ~24 шагов), Copy/Cut/Paste выделения,
+- Undo/Redo (снимки состояния, до ~80 шагов; шаги Marks лёгкие — только точки),
+  Copy/Cut/Paste выделения,
   Delete, Ctrl+A / Ctrl+D, стрелки двигают активный слой.
 - Вставка изображения из буфера обмена (Ctrl+V / контекстное меню Paste):
   картинка из ОС добавляется **новым слоем** над активным, в натуральном
@@ -68,6 +71,11 @@ run.bat
   `.surface.json` со всеми слоями.
 - Banana: промпт редактирует видимый композит (или генерирует картинку без
   прикрепления). Результат приходит **новым слоем** над активным; Ctrl+Z откатывает.
+- Marks / Split by masks: цветные точки поверх концепта, группы-части с
+  переименованием/перекраской, перетаскивание и удаление точек, показ/скрытие,
+  лупа и перекрестие, Undo/Redo, JSON-экспорт/импорт, sidecar рядом с картинкой;
+  кнопка **Split by masks…** показывает план и промпты и только по подтверждению
+  генерирует по одному изолированному концепту на часть (см. ниже).
 
 ## Banana (Gemini · Nano Banana)
 
@@ -91,6 +99,177 @@ run.bat
 
 Таймаут запроса к Gemini — до 10 минут (AF-провайдер по умолчанию ждёт 5 минут).
 
+## Marks: цветная разметка частей
+
+Режим **Marks** (`K` или кнопка с меткой в левом рельсе) кладёт поверх картинки
+слой маркеров, не попадающий в пиксели документа:
+
+- палитра из 10 цветов: `#39ff14`, `#00e5ff`, `#ff4dd8`, `#ffe14d`, `#ff5a2a`,
+  `#ff2e2e`, `#4d7cff`, `#ffffff`, `#b06cff`, `#a0ffc8`; **один цвет = одна часть**
+  (группа), точки одного цвета накапливаются в одну группу;
+- клик по картинке добавляет точку в активную группу (или создаёт группу для
+  выбранного цвета), перетаскивание двигает точку, ПКМ или Delete/Backspace
+  удаляет точку под курсором/выделенную, стрелки сдвигают выделенную точку на
+  1 px (Shift — 10 px);
+- группу можно переименовать (поле Label), перекрасить (только в свободный цвет),
+  очистить (Clear points) или удалить; пустой label подставляется как цвет/id;
+- Show/Hide скрывает/показывает маркеры (при скрытых маркерах клики по картинке
+  не добавляют точки); зум колесом и панорама Space+drag работают как обычно;
+  при наведении в режиме Marks видны перекрестие и **лупа** 160×160;
+- Undo/Redo откатывают/повторяют добавление, перетаскивание, удаление и правку
+  групп (шаги Marks хранятся лёгкими снимками, без копирования слоёв);
+- маркеры живут отдельно от изображения: `flattenToCanvas()`, Save/Export и
+  проект `.surface.json` не прожигают их в картинку; открытие другой картинки
+  сбрасывает marks (и эмитит `null`), а `setMarks()` загружает их обратно;
+- Export при наличии marks показывает чекбокс «Also save marks sidecar» и
+  скачивает `<export_name>.marks.json` рядом с экспортированной картинкой.
+
+### Канонический формат marks (v1)
+
+```json
+{
+  "version": 1,
+  "image": "concept.png",
+  "width": 1024,
+  "height": 1536,
+  "groups": [
+    { "id": "g1", "color": "#39ff14", "label": "head",
+      "points": [[0.512, 0.061], [0.49, 0.08]] },
+    { "id": "g2", "color": "#00e5ff", "label": "",
+      "points": [[0.51, 0.47]] }
+  ]
+}
+```
+
+`points` нормализованы в `0..1` относительно изображения `width×height` и
+округляются до 4 знаков; `label` может быть пустым. Если точек нет,
+`getMarks()` возвращает `null`. Sidecar для `<dir>/<stem>.<ext>` —
+`<dir>/<stem>.marks.json` (`<image_stem>.marks.json`). Загрузка терпит UTF-8 BOM.
+Хелперы канонизации/поиска sidecar: `surface_marks.py` (`validate_marks`,
+`load_marks`, `save_marks_sidecar`, `load_marks_sidecar`, `slugify`).
+
+### JS API (`window.Surface`) и события
+
+- `getMarks()` → канонический marks-объект или `null`, если точек нет;
+- `setMarks(marks)` — принять канонический объект (или JSON-строку), нормализовать,
+  обновить UI/историю, эмитить изменения; возвращает `getMarks()`;
+- `clearMarks()` — очистить marks, вернуть `null` (событие тоже с `null`);
+- `onMarksChange(cb)` → функция отписки; `cb(marks|null)` вызывается при любом
+  изменении marks (add/move/delete/rename/recolor/clear/setMarks/undo/redo);
+- `window` также получает `CustomEvent('surface:marks-change', { detail: marks|null })`;
+- `downloadMarksJson()`, `importMarksFile(file)`, `saveMarksSidecar(imagePath?)`
+  (POST `/api/marks/save`), `loadMarksSidecar(imagePath?)` (GET `/api/marks/load`),
+  `openSplitDialog()`, `updateMarksUI()`;
+- `openImageFromSrc(url, name?)` и `openImageFile(file)` сбрасывают marks на
+  новом документе; сценарий HUB для edited-image:
+  `await openImageFromSrc(editedUrl, 'edited.png'); setMarks(marks);`
+  (marks рисуются в координатах текущего документа);
+- состояние режима: `state.marks`, `state.marksVisible`, `state.marksColor`,
+  `state.activeGroupId`; слои/канвас — как раньше. Crop/Flip/Rotate
+  трансформируют нормализованные точки и `width/height` marks.
+
+Серверные роуты marks (CORS как у остальных `/api/*`):
+
+- `POST /api/marks/save` `{ image: "<путь к картинке>", marks }` →
+  `{ ok, path, image, marks }` — пишет `<stem>.marks.json` рядом с картинкой;
+  поддерживается `{ out_dir, name, marks }`, если картинка ещё не создана;
+- `GET /api/marks/load?image=<путь>` → `{ ok, image, sidecar, marks }` или 404,
+  если sidecar отсутствует. Пути понимают абсолютные, относительные от корня
+  Surface и `/output/...` из AssetForge.
+
+Кнопки панели Marks: **Save JSON** (download `<stem>.marks.json`), **Load JSON**
+(импорт файла), **Sidecar** (сохранить через сервер рядом с известной картинкой),
+**Clear all**, **Hide/Show markers**.
+
+## Split by masks
+
+Отдельный публичный инструмент `split_by_masks` (Python-функция + CLI + HTTP-роут
+`POST /api/split_by_masks`), который по marks генерирует концепт каждой части:
+
+- группирует точки по `color`/`id` (один цвет = одна часть; дубли цветов/id
+  сливаются), для каждой группы собирает детерминированный промпт с легендой
+  «цвет = часть label», целевой частью и требованием изолировать только её,
+  сохранить стиль/материалы/пропорции/освещение и не рисовать маркеры;
+- как reference отправляет **overlay**: исходный концепт + цветные метки
+  (целевая группа крупнее, с бычьим глазом) + легенда цветов; overlay не
+  сохраняется на диск;
+- вызывает существующий мост Surface Banana (`server.banana_edit`), поэтому
+  ключи/режим те же: `SURFACE_BANANA=auto|assetforge|gemini-api|mock`;
+- пишет PNG по частям: `<image_stem>_<slug(label)>_01.<ext>` (по умолчанию
+  `.png`); `slug` — ASCII lower + `_`, кириллица транслитерируется, пустой label
+  даёт цвет/id; при коллизии без `force` берётся следующий свободный `_NN`,
+  существующие файлы не перезаписываются; `force=true` перезаписывает `_01`;
+  две части с одинаковым slug в одном прогоне друг друга не перезаписывают;
+- `dry_run=True` возвращает план/промпты/`bbox`/планируемые пути **без создания
+  файлов и без генерации**; ошибка одной части не теряет остальные: результат
+  содержит части с `error` и общий `errors`, `ok=false` при ошибках;
+- `cost`: для `dry_run`/mock — `known=true, credits=0`; для реального Gemini —
+  `known=false, credits=null` с пояснением (подписка/ключ, цена зависит от моста).
+
+Сигнатура Python:
+
+```python
+from split_by_masks import split_by_masks
+result = split_by_masks(
+    image="concept.png",        # путь к исходному концепту
+    marks=None,                 # dict, путь к JSON или None -> <stem>.marks.json
+    out_dir=None,               # None -> папка картинки
+    style_prompt="", extra_prompt="",
+    model=None, options=None,   # необязательные параметры генератора
+    dry_run=False, force=False,
+)
+```
+
+Контракт результата:
+
+```json
+{
+  "ok": true, "tool": "split_by_masks", "version": "1.0",
+  "image": "C:/.../concept.png", "out_dir": "C:/.../parts",
+  "dry_run": false, "force": false, "model": null, "options": {},
+  "parts": [
+    { "id": "g1", "label": "head", "slug": "head", "color": "#39ff14",
+      "points": [[0.512, 0.061]], "prompt": "...",
+      "images": ["C:/.../parts/concept_head_01.png"],
+      "bbox": [500, 80, 530, 100], "target": "C:/.../parts/concept_head_01.png" }
+  ],
+  "errors": [],
+  "cost": { "known": false, "credits": null, "mode": "assetforge", "note": "..." }
+}
+```
+
+`bbox` — пиксельный bbox точек части `[x0, y0, x1, y1]` в координатах исходной
+картинки; для `dry_run` `images: []`, но `prompt`/`target`/`bbox` заполнены.
+В серверном ответе при `want_data: true` у частей с готовыми файлами есть ещё
+`images_data` (data URL для превью в UI).
+
+CLI:
+
+```bat
+py split_by_masks.py --image concept.png --marks concept.marks.json --dry-run
+py split_by_masks.py --image concept.png --marks concept.marks.json --out-dir parts --mock
+py split_by_masks.py --image concept.png --out-dir parts --force --json-out result.json
+```
+
+Флаги: `--style-prompt`, `--extra-prompt`, `--model`, `--options '<json>'`,
+`--dry-run`, `--force`, `--mock` (принудительный mock-мост, 0 кредитов),
+`--json-out`. Код выхода 0 при `ok=true`, 1 при ошибке; stdout — JSON.
+
+HTTP (`server.py`):
+
+`POST /api/split_by_masks` принимает `{ image, marks, imageName?, out_dir?,
+style_prompt?, extra_prompt?, model?, options?, dry_run?, force?, want_data? }`.
+`image` может быть путём к файлу или data URL (UI передаёт композит без
+маркеров); для data URL без `out_dir` результаты по умолчанию идут в
+`out/split/<stem>/` внутри Surface. `out_dir` относительно корня Surface.
+
+В интерфейсе Surface кнопка **Split by masks…** (в панели Marks и в опциях
+инструмента) сначала делает `dry_run` и показывает план: легенду, цвет/метки,
+bbox, планируемые пути и промпт каждой части; генерация запускается только
+отдельной кнопкой **Generate parts** (подтверждение) и показывает прогресс,
+ошибки и превью готовых частей. Платные вызовы в тестах не выполняются — только
+mock.
+
 ## AF HUB: точка интеграции
 
 Surface уже экспортирует API на странице (`window.Surface`):
@@ -101,18 +280,26 @@ Surface уже экспортирует API на странице (`window.Surfa
   `addLayerFromImage(img, name, mode)` и `addImageLayerFile(file)`;
 - `setCanvasColor(color, commit)`, `flattenToCanvas()`, `fitView()`,
   `renderAll/renderNow`, `undo/redo`, `applyCrop`, `applyText`, `runBanana`;
+- marks: `getMarks()`, `setMarks(marks)`, `clearMarks()`, `onMarksChange(cb)`,
+  `downloadMarksJson()`, `importMarksFile(file)`, `saveMarksSidecar(imagePath?)`,
+  `loadMarksSidecar(imagePath?)`, `openSplitDialog()`; событие
+  `surface:marks-change` (см. раздел Marks);
 - `?image=<url>&name=<name>` — открыть картинку сразу при загрузке (same-origin / CORS);
 - `?bridge=<url>` — адрес моста Banana (или поле Bridge в панели / localStorage).
 
 Контракт будущего хоста: iframe `surface/index.html?image=...` (или свой статик-роут
-`/surface/`), внутри — те же относительные `api/health` и `api/banana`; хост может
-проксировать `/api/banana` на свой бэкенд. Редактор не хранит серверных зависимостей,
-кроме этих двух JSON-роутов.
+`/surface/`), внутри — те же относительные `api/health`, `api/banana`,
+`api/marks/save`, `api/marks/load`, `api/split_by_masks`; хост может проксировать
+их на свой бэкенд (для split_by_masks есть самостоятельная Python-функция/CLI).
+Редактор не хранит серверных зависимостей, кроме этих JSON-роутов; marks
+сохраняются хостом через `getMarks()`/sidecar или экспорт проекта.
 
 ## Проверка
 
 ```bat
 node tests\smoke_test.mjs
+node tests\marks_test.mjs
+py tests\split_masks_check.py
 ```
 
 Тест сам поднимает `server.py --mock-banana` и headless Chrome по CDP (без npm-пакетов,
@@ -122,14 +309,29 @@ pipette, выделение/Delete/Ctrl+D, Move, текст, Adjust, Rotate/Undo
 Banana edit + undo/redo, экспорт, открытие PNG и проекта, новый канвас и Banana
 generate, мобильная шапка, отсутствие console errors. Скриншоты — `artifacts/`.
 
+`marks_test.mjs` поднимает `server.py --mock-banana` и Chrome, проверяет Marks UI
+и API: палитру/группы, нормализацию координат, переименование, перетаскивание,
+ПКМ/Delete, Undo/Redo, Show/Hide, лупу, события/отписку, `setMarks/clearMarks`,
+экспортный чекбокс sidecar, dry-run плана Split by masks и mock-генерацию через
+`/api/split_by_masks`, sidecar HTTP-роуты, сценарий edited-image; скриншоты —
+`artifacts/surface_marks.png`, `artifacts/surface_split_dialog.png`.
+
+`split_masks_check.py` проверяет Python-функцию и CLI без браузера: канонизацию,
+группировку по цвету, кириллический slug, sidecar, `dry_run` без файлов, mock-
+генерацию, имена `_01`/`_02`, `force`, частичный отказ, пустые marks, промпт и
+overlay.
+
 ## Файлы
 
 - `index.html` — самодостаточный редактор (генерится `build.py`);
 - `src/index.template.html`, `src/surface.css`, `src/app.js` — исходники редактора;
 - `build.py`, `serve.bat`, `run.bat` — сборка и запуск;
 - `server.py`, `banana_worker.py` — локальный сервер и мост Gemini;
+- `surface_marks.py` — канонизация marks v1, slugify, чтение/запись sidecar;
+- `split_by_masks.py` — публичная Python-функция/CLI split_by_masks (Pillow +
+  существующий Banana-мост);
 - `tokens-kubik.css` — копия токенов Kubik (`design-system/tokens.css`) для сверки;
-- `tests/` — CDP smoke-тест.
+- `tests/` — CDP smoke/marks-тесты и Python-проверка split_by_masks.
 
 ## Ограничения v0.1
 
@@ -142,3 +344,15 @@ generate, мобильная шапка, отсутствие console errors. С
 - Banana-результат вписывается в документ по `contain` (пропорции Gemini могут
   не совпасть с канвасом); генерация без attach на пустом документе подменяет
   документ размером картинки.
+- Marks не загружаются с диска автоматически при открытии локального файла
+  (браузер не отдаёт путь): используйте Load JSON, `setMarks()`,
+  `loadMarksSidecar(path)` или `?image=` + sidecar. Sidecar пишется только при
+  известном серверном пути к картинке; для локального файла Export/ Save JSON
+  даёт `<stem>.marks.json` скачиванием.
+- `split_by_masks` — это генерация через Gemini/Banana: она может тратить
+  кредиты/квоту и по качеству зависит от модели; реальные вызовы в этой сессии
+  не проверялись (проверен mock-мост и структура/промпты). `dry_run` не пишет
+  файлов; при отказе одной части остальные сохраняются, но общий `ok=false`.
+- Маркеры привязаны к нормализованным координатам текущего документа; при
+  открытии другой картинки они сбрасываются. Большие изображения в пределах
+  текущего лимита сервера `MAX_BODY` (~40 МБ) передаются в data URL.

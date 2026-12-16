@@ -41,6 +41,7 @@
   <symbol id="i-merge" viewBox="0 0 24 24"><path d="M12 3v8M8 7l4 4 4-4M4 16h16v4H4z" fill="none" stroke="currentColor" stroke-width="1.6"/></symbol>
   <symbol id="i-swap" viewBox="0 0 24 24"><path d="M7 4L3 8l4 4M3 8h13M17 20l4-4-4-4M21 16H8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M4 12h16" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
+  <symbol id="i-marks" viewBox="0 0 24 24"><path d="M12 21s6-5.4 6-10a6 6 0 10-12 0c0 4.6 6 10 6 10z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="11" r="2.2" fill="currentColor"/></symbol>
 </svg>
 
 <div id="app">
@@ -84,6 +85,7 @@
       <button class="tool-btn" type="button" data-tool="rect" data-group="paint" title="Rectangle (U)"><svg><use href="#i-rect"/></svg><span class="key">U</span></button>
       <button class="tool-btn" type="button" data-tool="ellipse" data-group="paint" title="Ellipse (O)"><svg><use href="#i-ellipse"/></svg><span class="key">O</span></button>
       <button class="tool-btn" type="button" data-tool="text" data-group="edit" title="Text (T)"><svg><use href="#i-text"/></svg><span class="key">T</span></button>
+      <button class="tool-btn" type="button" data-tool="marks" data-group="edit" title="Marks / Split by masks (K)"><svg><use href="#i-marks"/></svg><span class="key">K</span></button>
       <div class="tool-sep"></div>
       <button class="tool-btn" type="button" data-tool="move" data-group="select" title="Move (V)"><svg><use href="#i-move"/></svg><span class="key">V</span></button>
       <button class="tool-btn" type="button" data-tool="marquee" data-group="select" title="Rectangular select (M)"><svg><use href="#i-marquee"/></svg><span class="key">M</span></button>
@@ -137,6 +139,14 @@
           <span class="opt-label" id="selInfo">No selection</span>
           <button id="btnDeselect" class="btn tiny" type="button">Deselect</button>
         </div>
+        <div class="opt-group" data-tools="marks">
+          <span class="opt-label">Mark</span>
+          <button id="markColorChip" class="mark-chip" type="button" title="Current marker colour (open Marks panel)"></button>
+          <span class="opt-label" id="marksCount">0 marks</span>
+          <button id="marksVisibleBtn" class="icon-btn small" type="button" title="Show / hide markers" aria-pressed="true"><svg><use href="#i-eye"/></svg></button>
+          <button id="marksSplitBtn" class="btn tiny signal" type="button">Split by masks…</button>
+          <span class="opt-label hide-sm">Click to mark · drag to move · RMB deletes · wheel zoom</span>
+        </div>
       </div>
 
       <div id="stage">
@@ -161,6 +171,7 @@
           <button id="textCancel" class="btn tiny" type="button">Cancel</button>
         </div>
         <div id="toast"></div>
+        <canvas id="loupe" width="160" height="160" hidden></canvas>
       </div>
 
       <div id="statusbar">
@@ -179,6 +190,7 @@
     <aside id="panels">
       <div class="panel-tabs" role="tablist">
         <button type="button" role="tab" data-tab="layers" aria-selected="true">Layers</button>
+        <button type="button" role="tab" data-tab="marks" aria-selected="false">Marks</button>
         <button type="button" role="tab" data-tab="adjust" aria-selected="false">Adjust</button>
         <button type="button" role="tab" data-tab="banana" aria-selected="false">Banana</button>
       </div>
@@ -240,6 +252,37 @@
             <button class="pal" type="button" data-color="#b48cff" style="background:#b48cff" title="#b48cff"></button>
           </div>
         </div>
+      </div>
+
+      <div class="panel-body" id="panel-marks">
+        <div class="sec-title">Marker palette</div>
+        <div class="mark-palette" id="markPalette"></div>
+        <div class="note">Click the image to place a marker. One colour = one part; drag a point to move it, right-click or Delete removes it. Wheel zooms; Space+drag pans; the loupe follows the cursor.</div>
+        <div class="row">
+          <button id="marksShowToggle" class="btn small" type="button">Hide markers</button>
+          <button id="marksClearAll" class="btn small" type="button">Clear all</button>
+        </div>
+        <div class="row">
+          <button id="marksExportBtn" class="btn small" type="button">Save JSON</button>
+          <button id="marksImportBtn" class="btn small" type="button">Load JSON</button>
+          <button id="marksSidecarBtn" class="btn small" type="button" title="Save <image_stem>.marks.json next to the image">Sidecar</button>
+        </div>
+        <div class="sec-title">Parts</div>
+        <div id="markGroupList" class="mark-groups"></div>
+        <div id="markGroupEmpty" class="note">No parts yet. Pick a colour and click the image.</div>
+        <div class="sec-title">Active part</div>
+        <div id="markActiveControls" hidden>
+          <div class="field"><label for="markLabelInput">Label</label><input id="markLabelInput" class="ctl" type="text" placeholder="e.g. head, pauldron_l"></div>
+          <div class="row" style="margin-top:8px">
+            <button id="markClearGroup" class="btn small" type="button">Clear points</button>
+            <button id="markDeleteGroup" class="btn small" type="button">Delete part</button>
+          </div>
+          <div class="note" id="markActiveInfo"></div>
+        </div>
+        <div class="sec-title">Split by masks</div>
+        <div class="note" id="markSplitNote">Generates one isolated concept image per marked part through Surface's Banana bridge. The plan and prompts are shown first; generation requires confirmation and may spend Gemini credits/subscription quota.</div>
+        <button id="marksSplitBtn2" class="btn small signal wide" type="button">Split by masks…</button>
+        <input id="fileMarks" type="file" accept=".json,application/json" hidden>
       </div>
 
       <div class="panel-body" id="panel-adjust">
@@ -322,9 +365,35 @@
       </div>
     </div>
     <div class="field" id="qualityField" hidden><label for="exportQuality">Quality · <span id="exportQualityVal">92</span></label><input id="exportQuality" type="range" class="slider" min="10" max="100" value="92"></div>
+    <label class="check-row" id="exportMarksRow" hidden for="exportMarks">
+      <input type="checkbox" id="exportMarks" checked>
+      <span>Also save marks sidecar (<span id="exportMarksName" class="mono">surface.marks.json</span>)<em>Markers stay out of the exported pixels</em></span>
+    </label>
     <div class="dialog-actions">
       <button id="exportCancel" class="btn" type="button">Cancel</button>
       <button id="exportDo" class="btn signal" type="button">Export</button>
+    </div>
+  </div>
+</div>
+
+<div id="modal-split" class="modal" hidden>
+  <div class="dialog split-dialog" role="dialog" aria-modal="true" aria-labelledby="splitTitle">
+    <h2 id="splitTitle">Split by masks</h2>
+    <div class="sub">One isolated concept per marked part · plan before generation</div>
+    <div id="splitPlan" class="split-plan"></div>
+    <div class="grid2">
+      <div class="field"><label for="splitStylePrompt">Style prompt (optional)</label><input id="splitStylePrompt" class="ctl" type="text" placeholder="e.g. dark fantasy, hand-painted"></div>
+      <div class="field"><label for="splitExtraPrompt">Extra prompt (optional)</label><input id="splitExtraPrompt" class="ctl" type="text" placeholder="extra details / exclusions"></div>
+    </div>
+    <label class="check-row" for="splitForce">
+      <input type="checkbox" id="splitForce">
+      <span>Overwrite existing <span class="mono">_01</span> outputs (force)<em>Off by default: a collision gets the next free suffix</em></span>
+    </label>
+    <div id="splitMsg" class="note"></div>
+    <div class="dialog-actions">
+      <button id="splitCancel" class="btn" type="button">Cancel</button>
+      <button id="splitRefresh" class="btn small" type="button">Re-plan</button>
+      <button id="splitGenerate" class="btn signal" type="button">Generate parts</button>
     </div>
   </div>
 </div>
@@ -337,13 +406,14 @@
       <div>B / E / G</div><div>Brush / Eraser / Paint bucket</div>
       <div>D / L / U / O</div><div>Gradient / Line / Rectangle / Ellipse</div>
       <div>T / I</div><div>Text / Eyedropper</div>
+      <div>K</div><div>Marks mode (click to place markers, drag to move, right-click/Delete removes, loupe follows cursor)</div>
       <div>V / M</div><div>Move layer or selection / Rectangular select</div>
       <div>C</div><div>Crop (Enter applies, Esc cancels)</div>
       <div>H / Z / Space</div><div>Pan / Zoom / temporary pan</div>
       <div>Ctrl+Z / Ctrl+Y</div><div>Undo / Redo</div>
       <div>Ctrl+A / Ctrl+D</div><div>Select all / Deselect</div>
       <div>Ctrl+C / Ctrl+X / Ctrl+V</div><div>Copy / Cut / Paste selection; image from the OS clipboard becomes a new layer</div>
-      <div>Delete</div><div>Clear selected pixels (or whole layer)</div>
+      <div>Delete</div><div>Clear selected pixels (or whole layer); in Marks mode removes selected/hovered point</div>
       <div>[ / ]</div><div>Brush size down / up</div>
       <div>Wheel</div><div>Zoom around cursor</div>
       <div>Ctrl+N / Ctrl+O / Ctrl+S</div><div>New canvas / Open image / Export</div>
