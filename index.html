@@ -3560,6 +3560,8 @@ async function fetchSplit(dryRun, opts = {}) {
   if (opts.taskId) payload.task_id = opts.taskId;
   if (opts.followUp !== undefined) payload.follow_up = !!opts.followUp;
   if (opts.maskBbox && opts.maskBbox.length === 4) payload.mask_bbox = opts.maskBbox;
+  if (opts.consume) payload.consume = true;
+  if (opts.consumeReason) payload.consume_reason = String(opts.consumeReason);
   const res = await fetch(bridgeUrl('api/split_by_masks'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -3608,7 +3610,13 @@ function renderSplitPlan(data) {
     }
     if (data.maskError) mbits.push('ERROR: ' + data.maskError);
     meta.textContent = mbits.join(' · ');
-    info.append(name, meta);
+    const setupDetails = document.createElement('details');
+    const setupSummary = document.createElement('summary');
+    setupSummary.textContent = 'Setup prompt';
+    const setupPre = document.createElement('pre');
+    setupPre.textContent = (data.mask && data.mask.prompt) || data.mask_prompt || '';
+    setupDetails.append(setupSummary, setupPre);
+    info.append(name, meta, setupDetails);
     mrow.append(chip, info);
     if (data.mask && data.mask.data_url) {
       const thumb = document.createElement('div');
@@ -3862,7 +3870,9 @@ async function runSplitParts(pending, opts = {}) {
     let maskRes = null;
     let maskFailure = '';
     try {
-      maskRes = await fetchSplit(false, { phase: 'mask', taskId, signal: splitAbort.signal });
+      maskRes = await fetchSplit(false, {
+        phase: 'mask', taskId, partIds: pending.map((p) => p.id), signal: splitAbort.signal
+      });
       if (maskRes && maskRes.cancelled) maskFailure = 'Cancelled';
       else if (!maskRes || !maskRes.ok || !maskRes.mask) {
         maskFailure = ((maskRes && maskRes.errors) || []).join(' | ') || 'Color mask generation failed';
@@ -3923,6 +3933,34 @@ async function runSplitParts(pending, opts = {}) {
         const hadImages = !!(old && old.images && old.images.length);
         if (part.mask_missing) {
           const msg = `Color ${part.color} was not found in the generated color mask`;
+          part._status = 'generating';
+          part._error = '';
+          renderSplitPlan(data);
+          try {
+            const res = await fetchSplit(false, {
+              partIds: [part.id], taskId, followUp: true, consume: true, consumeReason: msg,
+              signal: splitAbort.signal
+            });
+            if (res && res.cancelled) splitCancelRequested = true;
+          } catch (err) {
+            if (splitCancelRequested || (err && err.name === 'AbortError')) {
+              splitCancelRequested = true;
+            }
+          }
+          if (splitCancelRequested) {
+            if (hadImages) {
+              part.images = old.images;
+              part.images_data = old.images_data;
+              part.target = old.target;
+              if (old.bbox) part.bbox = old.bbox;
+              part._status = 'done';
+              part._error = '';
+            } else {
+              part._status = 'cancelled';
+              part._error = 'Cancelled';
+            }
+            break;
+          }
           if (hadImages) {
             part.images = old.images;
             part.images_data = old.images_data;

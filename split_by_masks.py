@@ -42,6 +42,8 @@ from surface_marks import (
 TOOL_NAME = "split_by_masks"
 VERSION = "1.0"
 EXT = "png"
+SPLIT_RETRIES = 3
+NEXT_PART_PROMPT = "next part"
 
 
 # ------------------------------------------------------------------ markers ---
@@ -135,21 +137,35 @@ def build_followup_prompt(groups: list[dict], target: dict,
     return "\n".join(lines)
 
 
-def build_mask_prompt(image_name: str, groups: list[dict]) -> str:
-    """First request in a new chat: generate one flat colored segmentation mask."""
+def build_mask_prompt(image_name: str, groups: list[dict],
+                      targets: list[dict] | None = None,
+                      style_prompt: str = "", extra_prompt: str = "") -> str:
+    """First request in a new chat: generate the mask and set up the 'next part' order."""
+    targets = targets or groups
     legend = "\n".join(f"- {g['color']} = {effective_label(g)}" for g in groups)
-    return "\n".join([
-        "You are creating a COLORED SEGMENTATION MASK for the attached reference concept image.",
+    order = "\n".join(
+        f"{i}. {g['color']} = {effective_label(g)}" for i, g in enumerate(targets, 1)
+    )
+    lines = [
+        "You are creating a COLORED SEGMENTATION MASK and then extracting the marked parts on request in this chat.",
         f"Source concept image: {image_name}.",
         "The colored dots and rings on the reference are seed points; one color = one part.",
         "LEGEND (color = part label):",
         legend,
-        "TASK: Produce ONE flat colored mask image aligned exactly with the reference concept. Fill EVERY pixel of each marked part region with that part's legend color.",
-        "The whole part must be covered, not only the seed dots: for example, if a seed sits on the face, fill the entire head region.",
-        "Leave the background and unmarked parts solid black (#000000). Use only the exact legend colors.",
-        "No shading, gradients, texture, outlines, labels, text, marker dots, extra objects or style changes — only flat colored part regions on black.",
-        "Return one mask image with the same composition, shapes and proportions as the reference.",
-    ])
+        "STEP 1 — COLORED MASK: Produce ONE flat colored mask image aligned exactly with the reference concept. Fill EVERY pixel of each marked part region with that part's legend color. The whole part must be covered, not only the seed dots: for example, if a seed sits on the face, fill the entire head region. Leave the background and unmarked parts solid black (#000000). Use only the exact legend colors. No shading, gradients, texture, outlines, labels, text, marker dots, extra objects or style changes — only flat colored part regions on black. Reply to this first message with the mask image only and wait for my next message.",
+        "STEP 2 — PART EXTRACTION ON 'next part': After the mask, I will send the exact message `next part` repeatedly. Each time I send `next part`, extract ONLY the next part in this exact order (one image per message):",
+        order,
+        "For each `next part`: using the reference concept and the colored mask, extract the ENTIRE region of that part's legend color (not just the marker point and not only a small feature such as the eyes). Generate that single part as an isolated concept asset on a clean, neutral, flat mid-grey background, centered with generous margins.",
+        "Keep the original concept's art style, colors, materials, proportions, silhouette and lighting. Do not include other parts, the rest of the character, environment, scenery or text.",
+        "DO NOT draw the colored mask colors, marker dots, rings, outlines, labels or legend in the result; they are guides only.",
+        "Ignore earlier parts and never repeat a part: on every `next part` always produce the next item in the order above, even if a previous part failed or was rejected. Return one image containing only the isolated part.",
+    ]
+    if style_prompt:
+        lines.append("Style prompt: " + str(style_prompt).strip())
+    if extra_prompt:
+        lines.append("Extra prompt: " + str(extra_prompt).strip())
+    lines.append("Keep these instructions for the whole chat.")
+    return "\n".join(lines)
 
 
 def build_mask_part_prompt(image_name: str, groups: list[dict], target: dict,
@@ -330,13 +346,15 @@ def _decode_data_url(data_url: str) -> bytes:
 
 def _generate_with_bridge(prompt: str, overlay_data_url: str | None, timeout_s: float | None = None,
                           new_chat: bool = False, attach: bool = True,
-                          cancel_event=None, proc_hook=None) -> dict:
+                          cancel_event=None, proc_hook=None,
+                          retries: int = 0, validate=None) -> dict:
     """Call Surface's Banana bridge (server.banana_edit) without duplicating keys/config."""
     import server  # local repo module; lazy import avoids circular import at server startup
     server.load_dotenv()
     res = server.banana_edit(
         prompt, (overlay_data_url if attach else None), timeout=timeout_s,
         new_chat=new_chat, cancel_event=cancel_event, proc_hook=proc_hook,
+        retries=retries, validate=validate,
     )
     if not res or not res.get("image"):
         raise RuntimeError("Banana bridge returned no image")
@@ -381,12 +399,14 @@ def _write_png(raw: bytes, target: Path) -> Image.Image:
 
 
 def _generate_color_mask(base_img: Image.Image, image_name: str, groups: list[dict],
+                         targets: list[dict],
                          out_path: Path, stem: str, part_timeout: float, force: bool,
                          cancel_event=None, proc_hook=None) -> tuple[dict, str]:
-    prompt = build_mask_prompt(image_name, groups)
+    prompt = build_mask_prompt(image_name, groups, targets)
     overlay = _overlay_data_url(base_img, groups, None)
     res = _generate_with_bridge(prompt, overlay, part_timeout, new_chat=True, attach=True,
-                                cancel_event=cancel_event, proc_hook=proc_hook)
+                                cancel_event=cancel_event, proc_hook=proc_hook,
+                                retries=SPLIT_RETRIES, validate="image")
     raw = _decode_data_url(res["image"])
     target = next_target(out_path, stem, "mask", EXT, force)
     mimg = _write_png(raw, target)
@@ -401,7 +421,8 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                    dry_run: bool = False, force: bool = False,
                    part_ids=None, timeout_s=None, follow_up: bool | None = None,
                    cancel_event=None, proc_hook=None, phase: str = "all",
-                   mask_bbox=None) -> dict:
+                   mask_bbox=None, consume: bool = False,
+                   consume_reason: str = "") -> dict:
     """Generate isolated concept images for marked parts via a colored mask.
 
     New workflow: one fresh chat generates a flat COLORED SEGMENTATION MASK from
@@ -439,7 +460,8 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
         part_timeout = 240.0
     if part_timeout <= 0:
         part_timeout = 240.0
-    mask_prompt = build_mask_prompt(image_path.name, all_groups)
+    mask_prompt = build_mask_prompt(image_path.name, all_groups, groups,
+                                    style_prompt=style_prompt, extra_prompt=extra_prompt)
     base_result = {
         "ok": True, "tool": TOOL_NAME, "version": VERSION,
         "image": str(image_path), "out_dir": str(out_path),
@@ -483,8 +505,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                             break
                         n += 1
             used_targets.add(str(target))
-            prompt = build_mask_part_prompt(image_path.name, all_groups, g, mask_bbox=mask_bbox,
-                                            style_prompt=style_prompt, extra_prompt=extra_prompt)
+            prompt = NEXT_PART_PROMPT
             parts.append({
                 "id": g["id"], "label": label, "slug": slug, "color": g["color"],
                 "points": [list(pt) for pt in g["points"]], "prompt": prompt, "images": [],
@@ -512,7 +533,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
     if not use_existing_chat_mask or phase == "mask":
         try:
             mask_result, mode = _generate_color_mask(
-                base_img, image_path.name, all_groups, out_path, stem, part_timeout, force,
+                base_img, image_path.name, all_groups, groups, out_path, stem, part_timeout, force,
                 cancel_event=cancel_event, proc_hook=proc_hook)
             if mode:
                 modes.add(mode)
@@ -572,8 +593,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                     target_bbox = vals
             except (TypeError, ValueError):
                 target_bbox = None
-        prompt = build_mask_part_prompt(image_path.name, all_groups, g, mask_bbox=target_bbox,
-                                        style_prompt=style_prompt, extra_prompt=extra_prompt)
+        prompt = NEXT_PART_PROMPT
         if target_bbox:
             part_bbox = [int(round(target_bbox[0] * width)), int(round(target_bbox[1] * height)),
                          int(round(target_bbox[2] * width)), int(round(target_bbox[3] * height))]
@@ -587,7 +607,33 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             "mask_bbox": target_bbox,
             "target": str(target),
         }
+        if consume:
+            try:
+                _generate_with_bridge(NEXT_PART_PROMPT, None, part_timeout, new_chat=False, attach=False,
+                                      cancel_event=cancel_event, proc_hook=proc_hook,
+                                      retries=0, validate=None)
+            except Exception as e:  # noqa: BLE001
+                if _cancelled(cancel_event):
+                    cancelled = True
+                    part["error"] = "Cancelled"
+                    errors.append(f"{g['id']} ({label}): cancelled")
+                    parts.append(part)
+                    break
+                # Even a failed consume attempt advances the chat; report the caller's reason.
+                _ = e
+            msg = consume_reason or f"{g['id']} ({label}): color {g['color']} was not found in the generated color mask"
+            errors.append(msg)
+            part["error"] = msg
+            part["images"] = []
+            parts.append(part)
+            continue
         if region and region.get("missing"):
+            try:
+                _generate_with_bridge(NEXT_PART_PROMPT, None, part_timeout, new_chat=False, attach=False,
+                                      cancel_event=cancel_event, proc_hook=proc_hook,
+                                      retries=0, validate=None)
+            except Exception:  # noqa: BLE001
+                pass
             msg = f"{g['id']} ({label}): color {g['color']} was not found in the generated color mask"
             errors.append(msg)
             part["error"] = msg
@@ -596,7 +642,8 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             continue
         try:
             res = _generate_with_bridge(prompt, None, part_timeout, new_chat=False, attach=False,
-                                        cancel_event=cancel_event, proc_hook=proc_hook)
+                                        cancel_event=cancel_event, proc_hook=proc_hook,
+                                        retries=SPLIT_RETRIES, validate="image")
             raw = _decode_data_url(res["image"])
             _write_png(raw, target)
             part["images"] = [str(target)]

@@ -269,7 +269,8 @@ def _split_cancel(task_id: str) -> dict:
 
 
 def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: float = 600.0,
-                    new_chat: bool = False, cancel_event=None, proc_hook=None) -> tuple[str, str]:
+                    new_chat: bool = False, cancel_event=None, proc_hook=None,
+                    retries: int = 0, validate=None) -> tuple[str, str]:
     worker = ROOT / "banana_worker.py"
     python = worker_python(af)
     if python is None:
@@ -290,6 +291,8 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: 
             "prompt": prompt, "input": input_path, "out": str(out_json),
             "af_dir": str(af), "timeout_ms": int(max(30.0, float(timeout)) * 1000),
             "new_chat": bool(new_chat),
+            "retries": int(retries or 0),
+            "validate": validate if isinstance(validate, str) else ("image" if validate else ""),
         }), encoding="utf-8")
         env = os.environ.copy()
         site = af / ".venv" / "Lib" / "site-packages"
@@ -388,7 +391,8 @@ def gemini_api_edit(prompt: str, image_data_url: str | None, timeout: float | No
 
 
 def banana_edit(prompt: str, image_data_url: str | None = None, timeout: float | None = None,
-                new_chat: bool = False, cancel_event=None, proc_hook=None) -> dict:
+                new_chat: bool = False, cancel_event=None, proc_hook=None,
+                retries: int = 0, validate=None) -> dict:
     mode, af = resolve_mode()
     if mode == "mock":
         image, text = mock_edit(prompt, bool(image_data_url))
@@ -398,6 +402,7 @@ def banana_edit(prompt: str, image_data_url: str | None = None, timeout: float |
             prompt, image_data_url, af,
             timeout=(timeout if timeout is not None else 600.0),
             new_chat=new_chat, cancel_event=cancel_event, proc_hook=proc_hook,
+            retries=retries, validate=validate,
         )
     elif mode == "gemini-api":
         image, text = gemini_api_edit(prompt, image_data_url, timeout=timeout)
@@ -490,6 +495,8 @@ def _split_request(body: dict) -> dict:
     follow_up = body.get("follow_up")
     follow_up = None if follow_up is None else bool(follow_up)
     phase = str(body.get("phase") or "all").strip().lower()
+    consume = bool(body.get("consume"))
+    consume_reason = str(body.get("consume_reason") or "")
     mask_bbox = body.get("mask_bbox")
     if mask_bbox is not None:
         if not isinstance(mask_bbox, list) or len(mask_bbox) != 4:
@@ -537,6 +544,7 @@ def _split_request(body: dict) -> dict:
             part_ids=part_ids, timeout_s=timeout_s,
             follow_up=follow_up,
             phase=phase, mask_bbox=mask_bbox,
+            consume=consume, consume_reason=consume_reason,
             cancel_event=(cancel_entry["event"] if cancel_entry else None),
             proc_hook=(_proc_hook if cancel_entry else None),
         )
