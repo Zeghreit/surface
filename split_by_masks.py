@@ -195,11 +195,11 @@ def _decode_data_url(data_url: str) -> bytes:
     return base64.b64decode(data_url.split(",", 1)[1])
 
 
-def _generate_with_bridge(prompt: str, overlay_data_url: str) -> dict:
+def _generate_with_bridge(prompt: str, overlay_data_url: str, timeout_s: float | None = None) -> dict:
     """Call Surface's Banana bridge (server.banana_edit) without duplicating keys/config."""
     import server  # local repo module; lazy import avoids circular import at server startup
     server.load_dotenv()
-    res = server.banana_edit(prompt, overlay_data_url)
+    res = server.banana_edit(prompt, overlay_data_url, timeout=timeout_s)
     if not res or not res.get("image"):
         raise RuntimeError("Banana bridge returned no image")
     return res
@@ -209,7 +209,8 @@ def _generate_with_bridge(prompt: str, overlay_data_url: str) -> dict:
 
 def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                    extra_prompt: str = "", model=None, options=None,
-                   dry_run: bool = False, force: bool = False) -> dict:
+                   dry_run: bool = False, force: bool = False,
+                   part_ids=None, timeout_s=None) -> dict:
     """Generate one isolated concept image per marks group.
 
     image: path to the source concept image.
@@ -218,6 +219,8 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
     out_dir: output directory; default is the image's directory.
     dry_run: only build the plan (prompts, bbox, planned targets); no generation/files.
     force: allow overwriting <stem>_<slug>_01.png; otherwise next free _NN is used.
+    part_ids: optional list of group ids to generate (others stay in the prompt legend).
+    timeout_s: per-part generation timeout (default env SURFACE_SPLIT_PART_TIMEOUT_S or 240 s).
     Returns {"ok", "tool", "image", "out_dir", "dry_run", "parts", "errors", "cost", ...}.
     """
     image_path = Path(image).expanduser().resolve()
@@ -229,16 +232,31 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             raise FileNotFoundError(f"no marks passed and no sidecar: {sidecar_path_for(image_path)}")
     else:
         marks_obj = load_marks(marks, base_dir=image_path.parent)
-    groups = merged_groups(marks_obj)
+    all_groups = merged_groups(marks_obj)
+    groups = all_groups
+    if part_ids:
+        wanted = {str(pid) for pid in part_ids}
+        groups = [g for g in all_groups if g["id"] in wanted]
     out_path = Path(out_dir).expanduser().resolve() if out_dir else image_path.parent
+    try:
+        part_timeout = float(timeout_s) if timeout_s is not None else float(os.environ.get("SURFACE_SPLIT_PART_TIMEOUT_S", "240"))
+    except (TypeError, ValueError):
+        part_timeout = 240.0
+    if part_timeout <= 0:
+        part_timeout = 240.0
     base_result = {
         "ok": True, "tool": TOOL_NAME, "version": VERSION,
         "image": str(image_path), "out_dir": str(out_path),
         "dry_run": bool(dry_run), "force": bool(force),
+        "part_timeout_s": part_timeout,
         "parts": [], "errors": [], "options": options or {}, "model": model,
     }
     if not groups:
         base_result.update({"ok": False, "errors": ["marks has no groups with points"],
+                            "cost": {"known": True, "credits": 0, "mode": "none"}})
+        return base_result
+    if part_ids and not groups:
+        base_result.update({"ok": False, "errors": ["no matching part_ids: " + ", ".join(str(x) for x in part_ids)],
                             "cost": {"known": True, "credits": 0, "mode": "none"}})
         return base_result
     if not dry_run:
@@ -255,7 +273,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
     for g in groups:
         label = effective_label(g)
         slug = slugify(label, fallback=slugify(g["id"], "part") or "part")
-        prompt = build_part_prompt(image_path.name, groups, g, style_prompt, extra_prompt)
+        prompt = build_part_prompt(image_path.name, all_groups, g, style_prompt, extra_prompt)
         target = next_target(out_path, stem, slug, EXT, force)
         if str(target) in used_targets:
             # force must never make two parts of the same run overwrite each other
@@ -279,8 +297,8 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             parts.append(part)
             continue
         try:
-            overlay = _overlay_data_url(base_img, groups, g["id"])
-            gen = _generate_with_bridge(prompt, overlay)
+            overlay = _overlay_data_url(base_img, all_groups, g["id"])
+            gen = _generate_with_bridge(prompt, overlay, part_timeout)
             raw = _decode_data_url(gen["image"])
             out_img = Image.open(io.BytesIO(raw))
             out_img.load()
@@ -333,6 +351,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--options", default="", help="optional JSON object with generator options")
     ap.add_argument("--dry-run", action="store_true", help="build plan/prompts only; no generation or files")
     ap.add_argument("--force", action="store_true", help="overwrite existing <stem>_<slug>_01.png outputs")
+    ap.add_argument("--part-ids", default="", help="comma-separated group ids to generate (others stay in legend)")
+    ap.add_argument("--timeout-s", type=float, default=None, help="per-part generation timeout in seconds (default 240)")
     ap.add_argument("--mock", action="store_true", help="force Surface mock Banana bridge (free, deterministic)")
     ap.add_argument("--json-out", default="", help="also write the result JSON to this path")
     args = ap.parse_args(argv)
@@ -347,6 +367,8 @@ def main(argv: list[str] | None = None) -> int:
             style_prompt=args.style_prompt, extra_prompt=args.extra_prompt,
             model=(args.model or None), options=options,
             dry_run=args.dry_run, force=args.force,
+            part_ids=([x.strip() for x in args.part_ids.split(",") if x.strip()] or None),
+            timeout_s=args.timeout_s,
         )
     except Exception as e:  # noqa: BLE001
         result = {"ok": False, "tool": TOOL_NAME, "parts": [], "errors": [f"{type(e).__name__}: {e}"]}

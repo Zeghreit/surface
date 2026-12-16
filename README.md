@@ -226,6 +226,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create_desktop_short
 - `dry_run=True` возвращает план/промпты/`bbox`/планируемые пути **без создания
   файлов и без генерации**; ошибка одной части не теряет остальные: результат
   содержит части с `error` и общий `errors`, `ok=false` при ошибках;
+- `part_ids=[...]` (необязательно) ограничивает генерацию выбранными группами
+  (легенда промпта при этом остаётся полной); UI генерирует части **по одной**
+  отдельными запросами, поэтому готовые части сохраняются и показываются сразу,
+  а сбой одной не блокирует остальные;
+- `timeout_s` — таймаут генерации одной части (по умолчанию
+  `SURFACE_SPLIT_PART_TIMEOUT_S` или **240 с**; `banana_worker` получает
+  `timeout_ms` и не ждёт 30 минут, как раньше); по истечении часть получает
+  `error` с понятной причиной, а не висит молча;
 - `cost`: для `dry_run`/mock — `known=true, credits=0`; для реального Gemini —
   `known=false, credits=null` с пояснением (подписка/ключ, цена зависит от моста).
 
@@ -240,6 +248,8 @@ result = split_by_masks(
     style_prompt="", extra_prompt="",
     model=None, options=None,   # необязательные параметры генератора
     dry_run=False, force=False,
+    part_ids=None,              # None = все части; [id, ...] = только выбранные
+    timeout_s=None,             # None -> env SURFACE_SPLIT_PART_TIMEOUT_S или 240
 )
 ```
 
@@ -250,6 +260,7 @@ result = split_by_masks(
   "ok": true, "tool": "split_by_masks", "version": "1.0",
   "image": "C:/.../concept.png", "out_dir": "C:/.../parts",
   "dry_run": false, "force": false, "model": null, "options": {},
+  "part_timeout_s": 240.0,
   "parts": [
     { "id": "g1", "label": "head", "slug": "head", "color": "#39ff14",
       "points": [[0.512, 0.061]], "prompt": "...",
@@ -272,16 +283,19 @@ CLI:
 py split_by_masks.py --image concept.png --marks concept.marks.json --dry-run
 py split_by_masks.py --image concept.png --marks concept.marks.json --out-dir parts --mock
 py split_by_masks.py --image concept.png --out-dir parts --force --json-out result.json
+py split_by_masks.py --image concept.png --out-dir parts --part-ids g1 --timeout-s 240
 ```
 
 Флаги: `--style-prompt`, `--extra-prompt`, `--model`, `--options '<json>'`,
 `--dry-run`, `--force`, `--mock` (принудительный mock-мост, 0 кредитов),
-`--json-out`. Код выхода 0 при `ok=true`, 1 при ошибке; stdout — JSON.
+`--part-ids g1,g2`, `--timeout-s 240`, `--json-out`. Код выхода 0 при
+`ok=true`, 1 при ошибке; stdout — JSON.
 
 HTTP (`server.py`):
 
 `POST /api/split_by_masks` принимает `{ image, marks, imageName?, out_dir?,
-style_prompt?, extra_prompt?, model?, options?, dry_run?, force?, want_data? }`.
+style_prompt?, extra_prompt?, model?, options?, dry_run?, force?, want_data?,
+part_ids?, timeout_s? }`.
 `image` может быть путём к файлу или data URL (UI передаёт композит без
 маркеров); для data URL без `out_dir` результаты по умолчанию идут в
 `out/split/<stem>/` внутри Surface. `out_dir` относительно корня Surface.
@@ -289,9 +303,15 @@ style_prompt?, extra_prompt?, model?, options?, dry_run?, force?, want_data? }`.
 В интерфейсе Surface кнопка **Split by masks…** (в панели Marks и в опциях
 инструмента) сначала делает `dry_run` и показывает план: легенду, цвет/метки,
 bbox, планируемые пути и промпт каждой части; генерация запускается только
-отдельной кнопкой **Generate parts** (подтверждение) и показывает прогресс,
-ошибки и превью готовых частей. Платные вызовы в тестах не выполняются — только
-mock.
+отдельной кнопкой **Generate parts** (подтверждение). Дальше части идут
+**последовательно по одной**: в плане виден статус (pending / generating / done /
+error), внизу — таймер текущей части (`Generating part 2/5: … 0:42`), готовые
+превью появляются сразу после каждой части. Сбой или таймаут одной части
+помечает только её (`Retry failed parts` дозапускает недостающие, готовые не
+перегенерируются); **Cancel** прерывает ожидание и останавливает очередь.
+Раньше все части шли одним длинным запросом и при сбое третьей уже готовые
+результаты не показывались до конца — теперь этого нет. Платные вызовы в тестах
+не выполняются — только mock.
 
 ## AF HUB: точка интеграции
 

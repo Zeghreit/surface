@@ -188,7 +188,7 @@ def mock_edit(prompt: str, has_image: bool) -> tuple[str, str]:
     return "data:image/png;base64," + base64.b64encode(png).decode("ascii"), f"mock edit: {prompt[:120]}"
 
 
-def assetforge_edit(prompt: str, image_data_url: str | None, af: Path) -> tuple[str, str]:
+def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: float = 600.0) -> tuple[str, str]:
     worker = ROOT / "banana_worker.py"
     python = worker_python(af)
     if python is None:
@@ -205,7 +205,7 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path) -> tuple[
         req_json = tmp / "request.json"
         req_json.write_text(json.dumps({
             "prompt": prompt, "input": input_path, "out": str(out_json),
-            "af_dir": str(af),
+            "af_dir": str(af), "timeout_ms": int(max(30.0, float(timeout)) * 1000),
         }), encoding="utf-8")
         env = os.environ.copy()
         site = af / ".venv" / "Lib" / "site-packages"
@@ -220,7 +220,8 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path) -> tuple[
         env["PYTHONUTF8"] = "1"
         proc = subprocess.run(
             [str(python), str(worker), str(req_json)],
-            cwd=str(af), env=env, capture_output=True, text=True, timeout=600,
+            cwd=str(af), env=env, capture_output=True, text=True,
+            timeout=max(45.0, float(timeout)) + 30.0,
         )
         if not out_json.exists():
             tail = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()[-1200:]
@@ -233,7 +234,7 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path) -> tuple[
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def gemini_api_edit(prompt: str, image_data_url: str | None) -> tuple[str, str]:
+def gemini_api_edit(prompt: str, image_data_url: str | None, timeout: float | None = None) -> tuple[str, str]:
     key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not key:
         raise RuntimeError("GEMINI_API_KEY is not set")
@@ -252,7 +253,7 @@ def gemini_api_edit(prompt: str, image_data_url: str | None) -> tuple[str, str]:
         headers={"Content-Type": "application/json", "x-goog-api-key": key}, method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=300) as resp:
+        with urllib.request.urlopen(req, timeout=(timeout or 300)) as resp:
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = ""
@@ -275,15 +276,15 @@ def gemini_api_edit(prompt: str, image_data_url: str | None) -> tuple[str, str]:
     raise RuntimeError(f"Gemini API returned no image ({reason})")
 
 
-def banana_edit(prompt: str, image_data_url: str | None) -> dict:
+def banana_edit(prompt: str, image_data_url: str | None = None, timeout: float | None = None) -> dict:
     mode, af = resolve_mode()
     if mode == "mock":
         image, text = mock_edit(prompt, bool(image_data_url))
     elif mode == "assetforge":
         assert af is not None
-        image, text = assetforge_edit(prompt, image_data_url, af)
+        image, text = assetforge_edit(prompt, image_data_url, af, timeout=(timeout if timeout is not None else 600.0))
     elif mode == "gemini-api":
-        image, text = gemini_api_edit(prompt, image_data_url)
+        image, text = gemini_api_edit(prompt, image_data_url, timeout=timeout)
     else:
         raise RuntimeError("No Banana bridge is ready — " + banana_health().get("detail", ""))
     return {"ok": True, "image": image, "text": text, "mode": mode, "model": gemini_model() if mode == "gemini-api" else ""}
@@ -386,6 +387,11 @@ def _split_request(body: dict) -> dict:
         options = body.get("options")
         if options is not None and not isinstance(options, dict):
             raise ValueError("options must be a JSON object")
+        part_ids = body.get("part_ids")
+        if part_ids is not None and not isinstance(part_ids, list):
+            raise ValueError("part_ids must be a list of group ids")
+        timeout_s = body.get("timeout_s")
+        timeout_s = None if timeout_s in (None, "") else float(timeout_s)
         result = split_by_masks.split_by_masks(
             str(img_path), marks=marks, out_dir=(out_dir or None),
             style_prompt=str(body.get("style_prompt") or ""),
@@ -393,7 +399,28 @@ def _split_request(body: dict) -> dict:
             model=body.get("model"),
             options=options,
             dry_run=dry_run, force=bool(body.get("force")),
+            part_ids=part_ids, timeout_s=timeout_s,
         )
+        if not dry_run:
+            try:
+                log_dir = ROOT / "out" / "split"
+                log_dir.mkdir(parents=True, exist_ok=True)
+                entry = {
+                    "ts": time.strftime("%Y-%m-%d %H:%M:%S"),
+                    "image": img_path.name,
+                    "part_ids": part_ids,
+                    "ok": result.get("ok"),
+                    "parts": [
+                        {"id": p.get("id"), "label": p.get("label"),
+                         "images": p.get("images"), "error": p.get("error")}
+                        for p in (result.get("parts") or [])
+                    ],
+                    "errors": result.get("errors") or [],
+                }
+                with (log_dir / "_requests.log").open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            except Exception:
+                pass
         if want_data:
             for part in result.get("parts") or []:
                 data_urls = []

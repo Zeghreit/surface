@@ -33,8 +33,10 @@ def main() -> int:
         from assetforge.providers import gemini  # type: ignore
 
         refs = [req["input"]] if req.get("input") else []
+        timeout_ms = req.get("timeout_ms")
         res = asyncio.run(gemini.generate(
-            req["prompt"], refs=refs, name="banana", new_chat=False, expect=1
+            req["prompt"], refs=refs, name="banana", new_chat=False, expect=1,
+            timeout_ms=(int(timeout_ms) if timeout_ms else None)
         ))
         images = res.get("images") or []
         if not images:

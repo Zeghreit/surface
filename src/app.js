@@ -2660,6 +2660,12 @@ function doExport() {
 
 let splitPlanData = null;
 let splitBusy = false;
+let splitAbort = null;
+let splitCancelRequested = false;
+let splitImageData = '';
+let splitImageName = '';
+let splitMarks = null;
+let splitTimer = null;
 
 function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -2667,12 +2673,21 @@ function escapeHtml(s) {
   }[c]));
 }
 
-async function fetchSplit(dryRun) {
+function captureSplitInput() {
   const marks = getMarks();
   if (!marks) throw new Error('Place at least one mark first');
+  splitMarks = marks;
+  splitImageData = flattenToCanvas(true).toDataURL('image/png');
+  splitImageName = state.imageName || (String(state.imagePath || '').split(/[\\/]/).pop()) || 'concept.png';
+}
+
+async function fetchSplit(dryRun, opts = {}) {
+  const marks = splitMarks || getMarks();
+  if (!marks) throw new Error('Place at least one mark first');
+  if (!splitImageData) captureSplitInput();
   const payload = {
-    image: flattenToCanvas(true).toDataURL('image/png'),
-    imageName: state.imageName || (String(state.imagePath || '').split(/[\\/]/).pop()) || 'concept.png',
+    image: splitImageData,
+    imageName: splitImageName || 'concept.png',
     marks,
     style_prompt: els.splitStylePrompt.value.trim(),
     extra_prompt: els.splitExtraPrompt.value.trim(),
@@ -2680,9 +2695,11 @@ async function fetchSplit(dryRun) {
     force: !!els.splitForce.checked,
     want_data: !dryRun
   };
+  if (opts.partIds && opts.partIds.length) payload.part_ids = opts.partIds;
   const res = await fetch(bridgeUrl('api/split_by_masks'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
+    body: JSON.stringify(payload),
+    signal: opts.signal || undefined
   });
   let data = null;
   try { data = await res.json(); } catch (err) { data = null; }
@@ -2708,7 +2725,7 @@ function renderSplitPlan(data) {
   els.splitPlan.appendChild(legend);
   for (const p of parts) {
     const item = document.createElement('div');
-    item.className = 'split-part';
+    item.className = 'split-part' + (p._status ? ' ' + p._status : '');
     const chip = document.createElement('span');
     chip.className = 'chip';
     chip.style.background = p.color;
@@ -2720,9 +2737,14 @@ function renderSplitPlan(data) {
     const meta = document.createElement('div');
     meta.className = 'meta';
     const bits = [];
+    if (p._status === 'generating') bits.push('status: generating…');
+    else if (p._status === 'error') bits.push('status: error');
+    else if (p._status === 'done') bits.push('status: done');
+    else if (p._status === 'pending') bits.push('status: pending');
     if (p.target) bits.push('target: ' + p.target);
     if (p.bbox) bits.push('bbox: [' + p.bbox.join(', ') + ']');
-    if (p.error) bits.push('ERROR: ' + p.error);
+    if (p._error) bits.push('ERROR: ' + p._error);
+    else if (p.error) bits.push('ERROR: ' + p.error);
     if (p.images && p.images.length) bits.push('saved: ' + p.images.join(', '));
     meta.textContent = bits.join(' · ');
     const details = document.createElement('details');
@@ -2759,28 +2781,40 @@ function openSplitDialog() {
   els.splitMsg.textContent = '';
   els.splitPlan.innerHTML = '';
   splitPlanData = null;
+  splitGenerateLabel('Generate parts');
   requestSplitPlan();
 }
 
 function closeSplitDialog() {
-  if (splitBusy) return;
+  if (splitBusy) {
+    splitCancelRequested = true;
+    if (splitAbort) splitAbort.abort();
+  }
   els['modal-split'].hidden = true;
+}
+
+function splitGenerateLabel(text) {
+  if (els.splitGenerate) els.splitGenerate.textContent = text;
 }
 
 async function requestSplitPlan() {
   if (splitBusy) return;
   splitBusy = true;
   splitPlanData = null;
+  splitCancelRequested = false;
   els.splitGenerate.disabled = true;
   els.splitRefresh.disabled = true;
   els.splitMsg.textContent = 'Building plan (dry run, no generation)…';
   els.splitPlan.innerHTML = '';
   try {
+    captureSplitInput();
     const data = await fetchSplit(true);
+    for (const p of (data.parts || [])) { p._status = 'pending'; p._error = ''; }
     splitPlanData = data;
     renderSplitPlan(data);
     if (data.ok) {
       els.splitMsg.textContent = `${data.parts.length} part(s) planned · out: ${data.out_dir}. Confirm with “Generate parts” — this uses the Gemini/banana bridge and may spend quota.`;
+      splitGenerateLabel('Generate parts');
       els.splitGenerate.disabled = false;
     } else {
       els.splitMsg.textContent = 'Plan error: ' + (data.errors || []).join(' | ');
@@ -2793,41 +2827,106 @@ async function requestSplitPlan() {
     els.splitGenerate.disabled = true;
   } finally {
     splitBusy = false;
+    els.splitCancel.disabled = false;
     els.splitRefresh.disabled = false;
   }
 }
 
 async function generateSplitParts() {
   if (splitBusy) return;
-  if (!splitPlanData || !splitPlanData.ok) { toast('Plan is not ready'); return; }
+  const data = splitPlanData;
+  if (!data || !data.ok) { toast('Plan is not ready'); return; }
   if (!getMarks()) { toast('Place at least one mark first'); return; }
+  const pending = data.parts.filter((p) => !(p.images && p.images.length));
+  if (!pending.length) { toast('All parts are already generated'); return; }
   splitBusy = true;
+  splitCancelRequested = false;
+  splitAbort = new AbortController();
   els.splitGenerate.disabled = true;
   els.splitRefresh.disabled = true;
-  els.splitCancel.disabled = true;
+  els.splitCancel.disabled = false;
   els.splitGenerate.classList.add('busy');
-  els.splitMsg.textContent = 'Generating parts through the Surface Banana bridge…';
+  splitGenerateLabel('Generating…');
+  let doneCount = data.parts.filter((p) => p.images && p.images.length).length;
   try {
-    const data = await fetchSplit(false);
-    splitPlanData = data;
-    renderSplitPlan(data);
-    const okParts = (data.parts || []).filter((p) => p.images && p.images.length).length;
-    if (data.ok) {
-      els.splitMsg.textContent = `Generated ${okParts} part(s) · saved to ${data.out_dir}`;
-      toast(`Split by masks · ${okParts} part(s) ready`);
+    for (let i = 0; i < pending.length; i++) {
+      if (splitCancelRequested) break;
+      const part = pending[i];
+      part._status = 'generating';
+      part._error = '';
+      renderSplitPlan(data);
+      const started = Date.now();
+      const baseMsg = `Generating part ${i + 1}/${pending.length}: ${part.label} — Gemini may take 1–4 min per part; results appear as they finish`;
+      const tick = () => {
+        const sec = Math.floor((Date.now() - started) / 1000);
+        els.splitMsg.textContent = `${baseMsg} · ${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+      };
+      tick();
+      clearInterval(splitTimer);
+      splitTimer = setInterval(tick, 1000);
+      let res = null;
+      try {
+        res = await fetchSplit(false, { partIds: [part.id], signal: splitAbort.signal });
+        const got = (res.parts || [])[0];
+        if (got) {
+          const status = (got.images && got.images.length) ? 'done' : 'error';
+          Object.assign(part, got);
+          part._status = status;
+          part._error = got.error || (res.errors || []).join(' | ') || (status === 'error' ? 'Generation failed' : '');
+        } else {
+          part._status = 'error';
+          part._error = (res.errors || ['No part returned']).join(' | ');
+        }
+        if (res.out_dir) data.out_dir = res.out_dir;
+      } catch (err) {
+        if (splitCancelRequested || (err && err.name === 'AbortError')) {
+          part._status = 'pending';
+          break;
+        }
+        part._status = 'error';
+        part._error = err && err.message ? err.message : String(err);
+      } finally {
+        clearInterval(splitTimer);
+        splitTimer = null;
+      }
+      if (part._status === 'done') doneCount++;
+      data.errors = data.parts
+        .filter((p) => p._status === 'error')
+        .map((p) => `${p.label}: ${p._error || 'error'}`);
+      renderSplitPlan(data);
+    }
+    const failed = data.parts.filter((p) => !(p.images && p.images.length)).length;
+    if (splitCancelRequested) {
+      els.splitMsg.textContent = `Stopped · generated ${doneCount} of ${data.parts.length} part(s).`;
+      toast('Split generation stopped');
+    } else if (failed === 0) {
+      els.splitMsg.textContent = `Generated ${doneCount} part(s) · saved to ${data.out_dir}`;
+      toast(`Split by masks · ${doneCount} part(s) ready`);
     } else {
-      els.splitMsg.textContent = `Generated ${okParts} part(s), errors: ${(data.errors || []).join(' | ')}`;
+      els.splitMsg.textContent = `Generated ${doneCount} part(s), ${failed} failed: ${data.parts
+        .filter((p) => p._status === 'error')
+        .map((p) => `${p.label}: ${p._error || 'error'}`).join(' | ')}`;
       toast('Split by masks finished with errors');
     }
   } catch (err) {
     els.splitMsg.textContent = 'Generation failed: ' + (err && err.message ? err.message : String(err));
     toast('Split by masks failed');
   } finally {
+    clearInterval(splitTimer);
+    splitTimer = null;
     splitBusy = false;
+    splitAbort = null;
     els.splitCancel.disabled = false;
     els.splitRefresh.disabled = false;
     els.splitGenerate.classList.remove('busy');
-    els.splitGenerate.disabled = !(splitPlanData && splitPlanData.ok);
+    const failed = data.parts.filter((p) => !(p.images && p.images.length)).length;
+    if (!failed) {
+      els.splitGenerate.disabled = true;
+      splitGenerateLabel('All parts generated');
+    } else {
+      els.splitGenerate.disabled = !(data.ok);
+      splitGenerateLabel(doneCount ? 'Retry failed parts' : 'Generate parts');
+    }
   }
 }
 
@@ -2840,7 +2939,10 @@ function switchPanel(tab) {
   $$('.panel-body').forEach((p) => p.classList.toggle('active', p.id === 'panel-' + tab));
 }
 function closeModals() {
-  $$('.modal').forEach((m) => { m.hidden = true; });
+  $$('.modal').forEach((m) => {
+    if (m.id === 'modal-split') closeSplitDialog();
+    else m.hidden = true;
+  });
 }
 function uiConfirm(title, message) {
   return new Promise((resolve) => {
@@ -3233,7 +3335,11 @@ function setupEvents() {
   els.exportQuality.addEventListener('input', () => { els.exportQualityVal.textContent = els.exportQuality.value; });
   els.exportName.addEventListener('input', updateExportMarksName);
   els.helpClose.addEventListener('click', () => { els['modal-help'].hidden = true; });
-  $$('.modal').forEach((m) => m.addEventListener('click', (ev) => { if (ev.target === m) m.hidden = true; }));
+  $$('.modal').forEach((m) => m.addEventListener('click', (ev) => {
+    if (ev.target !== m) return;
+    if (m.id === 'modal-split') closeSplitDialog();
+    else m.hidden = true;
+  }));
   els.splitCancel.addEventListener('click', closeSplitDialog);
   els.splitRefresh.addEventListener('click', () => requestSplitPlan());
   els.splitGenerate.addEventListener('click', generateSplitParts);

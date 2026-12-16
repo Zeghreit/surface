@@ -153,10 +153,10 @@ def main() -> int:
 
         # partial failure keeps successful parts
         orig = split_by_masks._generate_with_bridge
-        def flaky(prompt, overlay):
+        def flaky(prompt, overlay, timeout_s=None):
             if "TARGET PART TO EXTRACT: #00e5ff" in prompt:
                 raise RuntimeError("simulated generator failure")
-            return orig(prompt, overlay)
+            return orig(prompt, overlay, timeout_s)
         split_by_masks._generate_with_bridge = flaky
         try:
             partial = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "partial")
@@ -173,6 +173,37 @@ def main() -> int:
         # empty marks
         empty = split_by_masks.split_by_masks(image, marks={"version": 1, "groups": []}, dry_run=True)
         check("empty marks: structured error", empty["ok"] is False and empty["parts"] == [] and empty["errors"])
+
+        # single-part mode (UI sends one part per request) + per-part timeout
+        one_dry = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "one", dry_run=True,
+                                               part_ids=["g2"], timeout_s=60)
+        p_one = one_dry["parts"][0] if one_dry.get("parts") else {}
+        check("part_ids: dry_run returns only the selected part, legend keeps all",
+              one_dry["ok"] and len(one_dry["parts"]) == 1 and p_one.get("label") == "Павел" and
+              "- #39ff14 = head" in p_one.get("prompt", "") and "- #00e5ff = Павел" in p_one.get("prompt", "") and
+              one_dry["part_timeout_s"] == 60.0)
+        one_gen = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "one",
+                                                part_ids=["g2"], timeout_s=60)
+        one_files = sorted(p.name for p in (tmp / "one").glob("*.png")) if (tmp / "one").exists() else []
+        check("part_ids: generation writes only the selected part",
+              one_gen["ok"] and len(one_gen["parts"]) == 1 and one_files == ["concept_pavel_01.png"], str(one_files))
+        bad_ids = split_by_masks.split_by_masks(image, marks=marks_path, dry_run=True, part_ids=["nope"])
+        check("part_ids: unknown id -> structured error", bad_ids["ok"] is False and bad_ids["parts"] == [] and bad_ids["errors"])
+
+        captured = {}
+        orig_timeout = split_by_masks._generate_with_bridge
+        def capture_timeout(prompt, overlay, timeout_s=None):
+            captured["timeout_s"] = timeout_s
+            return orig_timeout(prompt, overlay, timeout_s)
+        split_by_masks._generate_with_bridge = capture_timeout
+        try:
+            timed = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "timed",
+                                                  part_ids=["g2"], timeout_s=77)
+        finally:
+            split_by_masks._generate_with_bridge = orig_timeout
+        check("timeout: per-part timeout is forwarded to the bridge",
+              timed["ok"] and captured.get("timeout_s") == 77.0 and timed.get("part_timeout_s") == 77.0,
+              str(captured))
 
         # default marks = sidecar next to image
         auto = split_by_masks.split_by_masks(image, marks=None, out_dir=tmp / "auto", dry_run=True)
