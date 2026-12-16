@@ -136,6 +136,9 @@ button { cursor: pointer; }
 #options::-webkit-scrollbar { display: none; }
 .opt-group { display: flex; align-items: center; gap: 8px; flex: none; }
 .opt-label { font-family: var(--mono); font-size: 9px; letter-spacing: .12em; text-transform: uppercase; color: var(--text-dim); }
+.opt-pressure { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; user-select: none; }
+.opt-pressure input { width: 14px; height: 14px; }
+.opt-pressure .opt-label { cursor: pointer; }
 .opt-val { font-family: var(--mono); font-size: 11px; min-width: 36px; text-align: right; color: var(--text); }
 .opt-sep { width: 1px; height: 26px; background: var(--line); flex: none; }
 .fg-label { font-family: var(--mono); font-size: 9px; letter-spacing: .1em; color: var(--text-dim); }

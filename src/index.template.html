@@ -126,6 +126,12 @@
           <input type="range" id="brushHardness" class="slider" min="0" max="100" value="80">
           <span class="opt-val" id="brushHardnessVal">80%</span>
         </div>
+        <div class="opt-group" data-tools="brush eraser">
+          <label class="opt-pressure" title="Stylus pressure controls brush size (mouse and touch keep the chosen size)">
+            <input type="checkbox" id="brushPressure" checked>
+            <span class="opt-label">Pen pressure</span>
+          </label>
+        </div>
         <div class="opt-group" data-tools="bucket">
           <span class="opt-label">Tolerance</span>
           <input type="range" id="bucketTol" class="slider" min="0" max="100" value="24">
@@ -180,6 +186,7 @@
         <span class="stat">Size <b id="statSize">1280×800</b></span>
         <span class="stat hide-sm">Layer <b id="statLayer">Layer 1</b></span>
         <span class="stat hide-sm">Pos <b id="statPos">–</b></span>
+        <span class="stat hide-sm">Pressure <b id="statPressure">–</b></span>
         <span class="stat zoom">
           <button id="zoomOut" class="icon-btn small" type="button" title="Zoom out"><svg><use href="#i-minus"/></svg></button>
           <span id="zoomLabel">100%</span>
@@ -418,6 +425,7 @@
       <div>Ctrl+C / Ctrl+X / Ctrl+V</div><div>Copy / Cut / Paste selection; image from the OS clipboard becomes a new layer</div>
       <div>Delete</div><div>Clear selected pixels (or whole layer); in Marks mode removes selected/hovered point</div>
       <div>[ / ]</div><div>Brush size down / up</div>
+      <div>Pen pressure</div><div>Stylus pressure changes brush / eraser size; checkbox “Pen pressure” in the options bar turns it off; mouse and touch keep the chosen size</div>
       <div>Wheel</div><div>Zoom around cursor</div>
       <div>Ctrl+N / Ctrl+O / Ctrl+S</div><div>New canvas / Open image / Export</div>
       <div>Ctrl+Shift+O</div><div>Add image as a layer</div>

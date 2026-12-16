@@ -90,7 +90,7 @@ const state = {
   tool: 'brush',
   fg: '#eef1f4',
   bg: '#ff5230',
-  brush: { size: 28, hardness: 0.8, opacity: 1 },
+  brush: { size: 28, hardness: 0.8, opacity: 1, pressureEnabled: true },
   bucket: { tolerance: 24 },
   shape: { mode: 'fill' },
   selection: null,
@@ -137,12 +137,12 @@ function cacheEls() {
     'btnOpen', 'btnSave', 'btnPanels', 'btnHelp', 'tools', 'center', 'options', 'stage',
     'doc', 'view', 'preview', 'emptyHint', 'cropBar', 'cropDims', 'cropApply', 'cropCancel',
     'textBar', 'textInput', 'textSize', 'textFont', 'textApply', 'textCancel', 'toast',
-    'statusbar', 'statSize', 'statLayer', 'statPos', 'zoomOut', 'zoomIn', 'zoomLabel', 'zoomFit',
+    'statusbar', 'statSize', 'statLayer', 'statPos', 'statPressure', 'zoomOut', 'zoomIn', 'zoomLabel', 'zoomFit',
     'panels', 'panel-layers', 'panel-adjust', 'panel-banana', 'layerList',
     'btnAddLayer', 'btnPasteImage', 'btnDupLayer', 'btnDelLayer', 'btnLayerUp', 'btnLayerDown', 'btnMergeDown',
     'layerOpacity', 'layerOpacityVal', 'layerBlend', 'canvasColor', 'canvasColorTop',
     'canvasSwatches', 'fgColor', 'bgColor', 'swapColors', 'brushSize', 'brushSizeVal',
-    'brushOpacity', 'brushOpacityVal', 'brushHardness', 'brushHardnessVal', 'bucketTol',
+    'brushOpacity', 'brushOpacityVal', 'brushHardness', 'brushHardnessVal', 'brushPressure', 'bucketTol',
     'bucketTolVal', 'shapeMode', 'selInfo', 'btnDeselect', 'adjBrightness', 'adjContrast',
     'adjSaturation', 'adjHue', 'adjBlur', 'adjBrightnessVal', 'adjContrastVal',
     'adjSaturationVal', 'adjHueVal', 'adjBlurVal', 'adjReset', 'adjApply', 'adjInvert',
@@ -1695,9 +1695,37 @@ function selectionClip(ctx) {
   return false;
 }
 
-function stamp(g, x, y) {
+function stylusPressure(e) {
+  if (!state.brush.pressureEnabled) return null;
+  if (!e || e.pointerType !== 'pen') return null;
+  let p = Number(e.pressure);
+  if (!Number.isFinite(p) || p <= 0) p = 0.5;
+  return clamp(p, 0.02, 1);
+}
+
+function strokePressure(g, e) {
+  if (!g || !g.pressureOn) return null;
+  let p = Number(e && e.pressure);
+  if (!Number.isFinite(p) || p <= 0) p = 0.5;
+  return clamp(p, 0.02, 1);
+}
+
+function setPressureReadout(p) {
+  if (!els.statPressure) return;
+  els.statPressure.textContent = p == null ? '–' : Math.round(clamp(Number(p), 0, 1) * 100) + '%';
+}
+
+function pressureSizeFactor(p) {
+  const x = clamp(Number(p), 0, 1);
+  return 0.12 + 0.88 * Math.pow(x, 0.75);
+}
+
+function stamp(g, x, y, pressure) {
   const ctx = g.bctx;
-  const r = Math.max(0.5, g.size / 2);
+  const size = (g.pressureOn && pressure != null)
+    ? Math.max(0.5, g.size * pressureSizeFactor(pressure))
+    : g.size;
+  const r = Math.max(0.5, size / 2);
   const color = g.eraser ? '#000000' : g.color;
   if (g.hardness >= 0.999) {
     ctx.fillStyle = color;
@@ -1716,16 +1744,25 @@ function stamp(g, x, y) {
   ctx.fill();
 }
 
-function strokeTo(g, p) {
+function strokeTo(g, p, pressure) {
   const dx = p.x - g.last.x, dy = p.y - g.last.y;
   const dist = Math.hypot(dx, dy);
   if (dist <= 0.0001) return;
-  const step = Math.max(1, g.size * 0.15);
+  const hasPressure = g.pressureOn && pressure != null;
+  const pFrom = hasPressure ? (g.lastPressure != null ? g.lastPressure : pressure) : null;
+  const pTo = hasPressure ? pressure : null;
+  const avgFactor = hasPressure ? pressureSizeFactor((pFrom + pTo) / 2) : 1;
+  const step = Math.max(1, g.size * avgFactor * 0.15);
   const n = Math.max(1, Math.ceil(dist / step));
   for (let i = 1; i <= n; i++) {
-    stamp(g, g.last.x + dx * i / n, g.last.y + dy * i / n);
+    const pr = hasPressure ? pFrom + (pTo - pFrom) * (i / n) : null;
+    stamp(g, g.last.x + dx * i / n, g.last.y + dy * i / n, pr);
   }
   g.last = p;
+  if (hasPressure) {
+    g.lastPressure = pTo;
+    g.pressure = pTo;
+  }
   g.moved = true;
 }
 function applyStrokeBuffer(g) {
@@ -1748,17 +1785,19 @@ function applyStrokeBuffer(g) {
 function beginStroke(e, p) {
   const layer = activeLayer();
   if (!layer) return;
+  const pr = stylusPressure(e);
   const g = {
     type: state.tool, pointerId: e.pointerId, layer,
     base: cloneCanvas(layer.canvas),
     buffer: makeCanvas(state.w, state.h),
     last: p, moved: false, eraser: state.tool === 'eraser',
     size: state.brush.size, hardness: state.brush.hardness,
-    opacity: state.brush.opacity, color: state.fg
+    opacity: state.brush.opacity, color: state.fg,
+    pressureOn: pr != null, pressure: pr, lastPressure: pr
   };
   g.bctx = g.buffer.getContext('2d');
   gesture = g;
-  stamp(g, p.x, p.y);
+  stamp(g, p.x, p.y, pr);
   applyStrokeBuffer(g);
   renderAll();
 }
@@ -2197,6 +2236,7 @@ function cancelGesture() {
   state.transient = null;
   gesture = null;
   hover = null;
+  setPressureReadout(null);
   renderAll(); renderNow();
 }
 
@@ -2229,6 +2269,7 @@ function onPointerDown(e) {
     case 'brush':
     case 'eraser':
       beginStroke(e, p);
+      setPressureReadout(gesture && gesture.pressureOn ? gesture.pressure : null);
       break;
     case 'bucket':
       bucketFill(p);
@@ -2398,10 +2439,11 @@ function onPointerMove(e) {
     case 'eraser': {
       const ceList = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
       if (ceList && ceList.length) {
-        for (const ce of ceList) strokeTo(g, toDoc(ce.clientX, ce.clientY));
+        for (const ce of ceList) strokeTo(g, toDoc(ce.clientX, ce.clientY), strokePressure(g, ce));
       } else {
-        strokeTo(g, p);
+        strokeTo(g, p, strokePressure(g, e));
       }
+      setPressureReadout(g.pressureOn ? g.pressure : null);
       applyStrokeBuffer(g);
       renderAll();
       break;
@@ -2498,6 +2540,7 @@ function onPointerUp(e) {
     case 'brush':
     case 'eraser': {
       applyStrokeBuffer(g);
+      setPressureReadout(null);
       gesture = null;
       renderAll(); renderNow();
       commitHistory();
@@ -3274,6 +3317,12 @@ function setupEvents() {
     state.brush.hardness = clamp((parseFloat(ev.target.value) || 0) / 100, 0, 1);
     els.brushHardnessVal.textContent = Math.round(state.brush.hardness * 100) + '%';
   });
+  if (els.brushPressure) {
+    els.brushPressure.addEventListener('change', (ev) => {
+      state.brush.pressureEnabled = !!ev.target.checked;
+      if (!state.brush.pressureEnabled) setPressureReadout(null);
+    });
+  }
   els.bucketTol.addEventListener('input', (ev) => {
     state.bucket.tolerance = clamp(parseFloat(ev.target.value) || 0, 0, 100);
     els.bucketTolVal.textContent = String(Math.round(state.bucket.tolerance));
@@ -3449,7 +3498,7 @@ function setupEvents() {
   els.stage.addEventListener('pointerup', onPointerUp);
   els.stage.addEventListener('pointercancel', onPointerCancel);
   els.stage.addEventListener('pointerleave', () => {
-    if (!gesture) { hover = null; hoverMark = null; updatePos(null); hideLoupe(); scheduleOverlay(); }
+    if (!gesture) { hover = null; hoverMark = null; updatePos(null); setPressureReadout(null); hideLoupe(); scheduleOverlay(); }
   });
   els.stage.addEventListener('wheel', (ev) => {
     ev.preventDefault();
@@ -3695,6 +3744,7 @@ function boot() {
   els.brushSize.value = state.brush.size;
   els.brushOpacity.value = Math.round(state.brush.opacity * 100);
   els.brushHardness.value = Math.round(state.brush.hardness * 100);
+  if (els.brushPressure) els.brushPressure.checked = state.brush.pressureEnabled;
   els.bucketTol.value = state.bucket.tolerance;
   newDocument(1280, 800, '#1b1f25', null, 'Layer 1', true);
   setTool('brush');

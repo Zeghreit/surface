@@ -75,7 +75,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\create_desktop_short
   переставить, слить вниз, изменить opacity и blend mode.
 - Инструменты: Brush, Eraser, Paint bucket, Gradient, Line, Rectangle, Ellipse,
   Text, Move (слой или выделенные пиксели), Rectangular select, Eyedropper, Crop,
-  Pan, Zoom, **Marks** (цветная разметка частей, клавиша `K`). Shift ограничивает фигуры, `[`/`]` меняют размер кисти.
+  Pan, Zoom, **Marks** (цветная разметка частей, клавиша `K`). Shift ограничивает фигуры,
+  `[`/`]` меняют размер кисти. **Pen pressure** для стилуса (`pointerType === 'pen'`):
+  давление меняет размер кисти Brush и Eraser по ходу штриха (плавная интерполяция
+  между событиями, кривая `0.12 + 0.88·p^0.75`), текущее давление показывается в
+  статусбаре; галочка **Pen pressure** в опциях отключает реакцию, мышь и touch
+  рисуют выбранным размером как раньше.
 - Правки: Brightness / Contrast / Saturation / Hue / Blur с живым превью и Apply,
   быстрые Invert / Grayscale, Flip H/V и Rotate 90° для всего изображения.
 - Undo/Redo (снимки состояния, до ~80 шагов; шаги Marks лёгкие — только точки),
@@ -376,6 +381,7 @@ Surface уже экспортирует API на странице (`window.Surfa
 ```bat
 node tests\smoke_test.mjs
 node tests\paste_test.mjs
+node tests\pressure_test.mjs
 node tests\marks_test.mjs
 py tests\split_masks_check.py
 ```
@@ -401,6 +407,12 @@ sidecar HTTP-роуты, сценарий edited-image; скриншоты —
 `<img src="data:...">`, кнопку `Paste image from clipboard` через
 `navigator.clipboard.read()`, картинку без текста в текстовом поле, обычный
 текстовый Ctrl+V (не должен добавлять слой) и toast для пустого буфера.
+
+`pressure_test.mjs` проверяет стилус синтетическими `PointerEvent` с
+`pointerType='pen'` и разным `pressure`: толщина штриха растёт от лёгкого нажатия
+к сильному, мышь/touch игнорируют давление, галочка Pen pressure выключает
+реакцию, статусбар показывает давление и сбрасывается после pointerup, Eraser
+тоже реагирует на давление.
 
 `split_masks_check.py` проверяет Python-функцию и CLI без браузера: канонизацию,
 группировку по цвету, кириллический slug, sidecar, `dry_run` без файлов, mock-
@@ -451,3 +463,7 @@ sidecar HTTP-роуты, сценарий edited-image; скриншоты —
 - Явная вставка кнопкой/пунктом меню и fallback `navigator.clipboard.read()`
   требуют разрешения браузера на чтение буфера (Chrome спросит один раз);
   Ctrl+V с image-файлом в буфере работает без разрешения.
+- Чувствительность стилуса влияет на **размер** кисти/ластика; прозрачность и
+  hardness остаются заданными слайдерами. Давление учитывается для
+  `pointerType === 'pen'` (не для мыши/touch); если устройство сообщает
+  `pressure=0` на контакте, берётся значение по умолчанию 0.5.
