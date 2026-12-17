@@ -157,7 +157,8 @@ async function main() {
     check('marks: tool activates Marks slab and panel', await st("Surface.state.tool === 'marks' && document.getElementById('panel-marks').classList.contains('active') && document.getElementById('toolSlab').textContent === 'Marks'"));
     const palette = await ev("Array.from(document.querySelectorAll('#markPalette .mark-swatch')).map(b => b.dataset.color)");
     const wantColors = ['#39ff14', '#00e5ff', '#ff4dd8', '#ffe14d', '#ff5a2a', '#ff2e2e', '#4d7cff', '#ffffff', '#b06cff', '#a0ffc8'];
-    check('marks: palette has 10 required colours', palette.length === 10 && wantColors.every((c) => palette.includes(c)), palette.join(','));
+    check('marks: palette has 10 colours + skip swatch', palette.length === 11 && wantColors.every((c) => palette.includes(c)) && palette.includes('#000000'), palette.join(','));
+    check('marks: skip swatch is circle-with-X kind=skip', await st("(() => { const b = document.querySelector('#markPalette .mark-skip'); return !!b && b.dataset.kind === 'skip' && !!b.querySelector('svg circle') && !!b.querySelector('svg path'); })()"));
 
     // place two points green
     await clickSel('.mark-swatch[data-color="#39ff14"]');
@@ -419,6 +420,21 @@ async function main() {
     await ev("(() => { if (window.__prevFetchBeforeCancel) { window.fetch = window.__prevFetchBeforeCancel; window.__prevFetchBeforeCancel = null; } return true; })()");
     await clickSel('#splitCancel');
     await sleep(100);
+
+    // Skip marker: circle with X on the preview, preserved in marks JSON.
+    await ev(`window.Surface.setMarks(${JSON.stringify({
+      version: 1, image: 'edited.png', width: 400, height: 300,
+      groups: [
+        { id: 'g1', color: '#39ff14', label: 'head', points: [[0.25, 0.3333]] },
+        { id: 'g2', color: '#00e5ff', label: 'torso', points: [[0.5, 0.6667]] },
+        { id: 'g3', kind: 'skip', color: '#000000', label: 'skip', points: [[0.6, 0.75]] },
+      ],
+    })})`);
+    await sleep(160);
+    m = await st('Surface.getMarks()');
+    check('marks: skip group preserves kind skip and black sentinel colour', m && m.groups.length === 3 && m.groups[2].kind === 'skip' && m.groups[2].color === '#000000', JSON.stringify(m && m.groups && m.groups[2]));
+    const skipPix = await pixel('preview', 240, 225);
+    check('marks: skip marker is visible as circle-with-X on preview', skipPix[3] > 0 && skipPix[0] > 150 && skipPix[1] > 150 && skipPix[2] > 150, String(skipPix));
 
     // edited-image opened via openImageFromSrc (Hub flow) + setMarks
     const editedBuf = pngBytes(256, 256, [80, 90, 100]);

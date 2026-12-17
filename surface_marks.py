@@ -83,7 +83,8 @@ def validate_marks(marks, *, drop_empty: bool = True) -> dict:
     for i, g in enumerate(raw_groups):
         if not isinstance(g, dict):
             continue
-        color = normalize_color(g.get("color"), i)
+        kind = "skip" if str(g.get("kind") or "") == "skip" else ""
+        color = "#000000" if kind == "skip" else normalize_color(g.get("color"), i)
         raw_label = g.get("label")
         label = "" if raw_label is None else str(raw_label)
         gid = str(g.get("id") or "").strip() or f"g{i + 1}"
@@ -106,7 +107,10 @@ def validate_marks(marks, *, drop_empty: bool = True) -> dict:
         if drop_empty and not points:
             continue
         seen_ids.add(gid)
-        groups.append({"id": gid, "color": color, "label": label, "points": points})
+        group = {"id": gid, "color": color, "label": label, "points": points}
+        if kind:
+            group["kind"] = kind
+        groups.append(group)
     try:
         width = int(round(float(marks.get("width") or 0)))
     except (TypeError, ValueError):

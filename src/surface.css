@@ -296,6 +296,12 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
 .mark-swatch { width: 34px; height: 34px; flex: none; border: var(--rule) solid var(--line); border-radius: 0; padding: 0; cursor: pointer; position: relative; }
 .mark-swatch:hover { border-color: var(--text); }
 .mark-swatch.active { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent-mode); }
+.mark-swatch.mark-skip { background: #0b0d10; color: #ffffff; display: flex; align-items: center; justify-content: center; }
+.mark-swatch.mark-skip svg { width: 22px; height: 22px; display: block; }
+.mark-color.mark-skip-glyph { display: inline-flex; align-items: center; justify-content: center; background: #0b0d10; color: #ffffff; border: var(--rule) solid var(--line); }
+.mark-color.mark-skip-glyph svg { width: 20px; height: 20px; }
+.mark-chip.skip { background: #0b0d10 !important; position: relative; }
+.mark-chip.skip::after { content: '×'; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 16px; }
 .mark-groups { display: flex; flex-direction: column; gap: 4px; }
 .mark-group-row { display: grid; grid-template-columns: 30px 1fr auto auto; align-items: center; gap: 6px; padding: 5px 6px;
   background: var(--panel2); border: var(--rule) solid var(--line); cursor: pointer; }

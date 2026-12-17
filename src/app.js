@@ -26,6 +26,8 @@ const MARKS_PALETTE = [
   '#39ff14', '#00e5ff', '#ff4dd8', '#ffe14d', '#ff5a2a',
   '#ff2e2e', '#4d7cff', '#ffffff', '#b06cff', '#a0ffc8'
 ];
+const MARKS_SKIP_KIND = 'skip';
+const MARKS_SKIP_COLOR = '#000000';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
@@ -110,6 +112,7 @@ const state = {
   marks: { version: 1, image: '', width: 1280, height: 800, groups: [] },
   marksVisible: true,
   marksColor: MARKS_PALETTE[0],
+  marksKind: '',
   activeGroupId: null
 };
 
@@ -324,6 +327,10 @@ function drawMarksOverlay(p, z) {
       const isSel = markSelected && markSelected.groupId === g.id && markSelected.index === i;
       const isHover = hoverMark && hoverMark.groupId === g.id && hoverMark.index === i;
       const r = isSel ? baseR * 1.35 : isHover ? baseR * 1.15 : baseR;
+      if (g.kind === MARKS_SKIP_KIND) {
+        drawSkipGlyph(p, px, py, r, z, isSel);
+        continue;
+      }
       p.save();
       p.beginPath();
       p.arc(px, py, r + 1.4 / z, 0, Math.PI * 2);
@@ -348,6 +355,36 @@ function drawMarksOverlay(p, z) {
   }
 }
 
+function drawSkipGlyph(p, px, py, r, z, isSel = false) {
+  p.save();
+  p.beginPath();
+  p.arc(px, py, r + 1.4 / z, 0, Math.PI * 2);
+  p.fillStyle = 'rgba(11,13,16,.85)';
+  p.fill();
+  p.beginPath();
+  p.arc(px, py, r, 0, Math.PI * 2);
+  p.lineWidth = 1.5 / z;
+  p.strokeStyle = '#ffffff';
+  p.stroke();
+  const d = r * 0.55;
+  p.beginPath();
+  p.moveTo(px - d, py - d);
+  p.lineTo(px + d, py + d);
+  p.moveTo(px + d, py - d);
+  p.lineTo(px - d, py + d);
+  p.lineWidth = 1.5 / z;
+  p.strokeStyle = '#ffffff';
+  p.stroke();
+  if (isSel) {
+    p.beginPath();
+    p.arc(px, py, r + 3.5 / z, 0, Math.PI * 2);
+    p.lineWidth = 1.5 / z;
+    p.strokeStyle = '#ffffff';
+    p.stroke();
+  }
+  p.restore();
+}
+
 function drawMarkCrosshair(p, z, pos) {
   p.save();
   p.lineWidth = 1 / z;
@@ -359,6 +396,11 @@ function drawMarkCrosshair(p, z, pos) {
   p.lineTo(pos.x, state.h);
   p.stroke();
   const r = 6 / z;
+  if (state.marksKind === MARKS_SKIP_KIND) {
+    drawSkipGlyph(p, pos.x, pos.y, r, z, false);
+    p.restore();
+    return;
+  }
   p.beginPath();
   p.arc(pos.x, pos.y, r + 1.4 / z, 0, Math.PI * 2);
   p.fillStyle = 'rgba(11,13,16,.55)';
@@ -522,6 +564,7 @@ function cloneMarksData(m) {
     groups: (m.groups || []).map((g) => ({
       id: String(g.id || ''),
       color: String(g.color || MARKS_PALETTE[0]),
+      ...(g.kind === MARKS_SKIP_KIND ? { kind: MARKS_SKIP_KIND } : {}),
       label: String(g.label == null ? '' : g.label),
       points: (g.points || []).map((p) => [Number(p[0]), Number(p[1])])
     }))
@@ -549,7 +592,8 @@ function normalizeMarksInput(marks) {
     idx++;
     let gid = String(raw.id || '').trim() || ('g' + idx);
     while (seen.has(gid)) gid += '_';
-    const color = normalizeMarksColor(raw.color, idx - 1);
+    const kind = raw.kind === MARKS_SKIP_KIND ? MARKS_SKIP_KIND : '';
+    const color = kind === MARKS_SKIP_KIND ? MARKS_SKIP_COLOR : normalizeMarksColor(raw.color, idx - 1);
     const label = raw.label == null ? '' : String(raw.label);
     const points = [];
     for (const pt of (Array.isArray(raw.points) ? raw.points : [])) {
@@ -560,7 +604,9 @@ function normalizeMarksInput(marks) {
     }
     if (!points.length) continue;
     seen.add(gid);
-    groups.push({ id: gid, color, label, points });
+    const group = { id: gid, color, label, points };
+    if (kind) group.kind = kind;
+    groups.push(group);
   }
   const width = Number(marks.width) > 0 ? Math.round(Number(marks.width)) : state.w;
   const height = Number(marks.height) > 0 ? Math.round(Number(marks.height)) : state.h;
@@ -578,6 +624,7 @@ function getMarks() {
     .map((g) => ({
       id: String(g.id),
       color: normalizeMarksColor(g.color),
+      ...(g.kind === MARKS_SKIP_KIND ? { kind: MARKS_SKIP_KIND } : {}),
       label: String(g.label == null ? '' : g.label),
       points: g.points.map((p) => [round4(clamp(Number(p[0]), 0, 1)), round4(clamp(Number(p[1]), 0, 1))])
     }));
@@ -595,6 +642,7 @@ function resetMarksForDocument(imageName = '', imagePath = '') {
   state.marks = emptyMarksDoc(markImageRef() || imagePath || imageName, state.w, state.h);
   state.activeGroupId = null;
   state.marksColor = MARKS_PALETTE[0];
+  state.marksKind = '';
   markSelected = null;
   hoverMark = null;
   markGroupSeq = 0;
@@ -609,8 +657,8 @@ function normalizeMarksSelection() {
     state.activeGroupId = state.marks.groups.length ? state.marks.groups[0].id : null;
   }
   const active = findMarkGroup(state.activeGroupId);
-  if (active) state.marksColor = active.color;
-  else if (!state.marksColor) state.marksColor = MARKS_PALETTE[0];
+  if (active) { state.marksColor = active.color; state.marksKind = active.kind === MARKS_SKIP_KIND ? MARKS_SKIP_KIND : ''; }
+  else if (!state.marksColor) { state.marksColor = MARKS_PALETTE[0]; state.marksKind = ''; }
   if (markSelected) {
     const g = findMarkGroup(markSelected.groupId);
     if (!g || markSelected.index < 0 || markSelected.index >= g.points.length) markSelected = null;
@@ -624,6 +672,7 @@ function normalizeMarksSelection() {
 function effectiveMarkLabel(g) {
   const label = String((g && g.label) || '').trim();
   if (label) return label;
+  if (g && g.kind === MARKS_SKIP_KIND) return 'skip';
   return String((g && g.color) || '') || String((g && g.id) || '') || 'part';
 }
 
@@ -689,18 +738,24 @@ function nextMarkGroupId() {
   return 'g' + markGroupSeq;
 }
 
-function createMarkGroup(color) {
-  const c = normalizeMarksColor(color);
+function createMarkGroup(color, kind = '') {
+  const isSkip = kind === MARKS_SKIP_KIND;
+  const c = isSkip ? MARKS_SKIP_COLOR : normalizeMarksColor(color);
   const n = (state.marks.groups || []).length + 1;
-  const group = { id: nextMarkGroupId(), color: c, label: 'part_' + n, points: [] };
+  const group = { id: nextMarkGroupId(), color: c, label: isSkip ? 'skip' : 'part_' + n, points: [] };
+  if (isSkip) group.kind = MARKS_SKIP_KIND;
   state.marks.groups.push(group);
   return group;
 }
 
-function chooseMarkColor(color) {
-  const c = normalizeMarksColor(color);
+function chooseMarkColor(color, kind = '') {
+  const isSkip = kind === MARKS_SKIP_KIND;
+  const c = isSkip ? MARKS_SKIP_COLOR : normalizeMarksColor(color);
   state.marksColor = c;
-  const existing = state.marks.groups.find((g) => g.color.toLowerCase() === c.toLowerCase());
+  state.marksKind = isSkip ? MARKS_SKIP_KIND : '';
+  const existing = state.marks.groups.find((g) =>
+    (g.kind === MARKS_SKIP_KIND ? MARKS_SKIP_KIND : '') === state.marksKind &&
+    g.color.toLowerCase() === c.toLowerCase());
   state.activeGroupId = existing ? existing.id : null;
   markSelected = null;
   updateMarkActiveOnly();
@@ -712,6 +767,7 @@ function activateMarkGroup(id, opts = {}) {
   if (!g) return;
   state.activeGroupId = g.id;
   state.marksColor = g.color;
+  state.marksKind = g.kind === MARKS_SKIP_KIND ? MARKS_SKIP_KIND : '';
   if (!opts.keepSelection) markSelected = null;
   updateMarkActiveOnly();
   if (opts.full) updateMarksUI();
@@ -739,14 +795,18 @@ function findMarkAt(p) {
 
 function addMarkAt(p) {
   if (!state.marks) state.marks = emptyMarksDoc(markImageRef(), state.w, state.h);
-  const c = normalizeMarksColor(state.marksColor);
-  let group = state.marks.groups.find((g) => g.color.toLowerCase() === c.toLowerCase());
-  if (!group) group = createMarkGroup(c);
+  const kind = state.marksKind === MARKS_SKIP_KIND ? MARKS_SKIP_KIND : '';
+  const c = kind === MARKS_SKIP_KIND ? MARKS_SKIP_COLOR : normalizeMarksColor(state.marksColor);
+  let group = state.marks.groups.find((g) =>
+    (g.kind === MARKS_SKIP_KIND ? MARKS_SKIP_KIND : '') === kind &&
+    g.color.toLowerCase() === c.toLowerCase());
+  if (!group) group = createMarkGroup(c, kind);
   const nx = round4(clamp(p.x / state.w, 0, 1));
   const ny = round4(clamp(p.y / state.h, 0, 1));
   group.points.push([nx, ny]);
   state.activeGroupId = group.id;
   state.marksColor = group.color;
+  state.marksKind = group.kind === MARKS_SKIP_KIND ? MARKS_SKIP_KIND : '';
   markSelected = { groupId: group.id, index: group.points.length - 1 };
   commitMarksHistory();
   emitMarksChange();
@@ -806,12 +866,13 @@ function updateMarkActiveControls() {
   }
   els.markActiveControls.hidden = false;
   if (els.markLabelInput && document.activeElement !== els.markLabelInput) els.markLabelInput.value = g.label;
-  if (els.markActiveInfo) els.markActiveInfo.textContent = `${g.color} · ${g.points.length} point${g.points.length === 1 ? '' : 's'} · ${g.id}`;
+  if (els.markActiveInfo) els.markActiveInfo.textContent = `${g.kind === MARKS_SKIP_KIND ? 'skip (not generated)' : g.color} · ${g.points.length} point${g.points.length === 1 ? '' : 's'} · ${g.id}`;
 }
 
 function updateMarksOptionsUI() {
   if (!els.markColorChip) return;
   els.markColorChip.style.background = state.marksColor || MARKS_PALETTE[0];
+  els.markColorChip.classList.toggle('skip', state.marksKind === MARKS_SKIP_KIND);
   const total = state.marks && state.marks.groups
     ? state.marks.groups.reduce((a, g) => a + (g.points ? g.points.length : 0), 0) : 0;
   if (els.marksCount) els.marksCount.textContent = `${total} mark${total === 1 ? '' : 's'}`;
@@ -835,9 +896,22 @@ function renderMarkPalette() {
       b.addEventListener('click', () => chooseMarkColor(color));
       els.markPalette.appendChild(b);
     }
+    const skip = document.createElement('button');
+    skip.type = 'button';
+    skip.className = 'mark-swatch mark-skip';
+    skip.dataset.color = MARKS_SKIP_COLOR;
+    skip.dataset.kind = MARKS_SKIP_KIND;
+    skip.title = 'Skip marker (circle with X) — this part will NOT be generated';
+    skip.setAttribute('aria-label', 'Skip marker (do not generate)');
+    skip.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 8l8 8M16 8l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+    skip.addEventListener('click', () => chooseMarkColor(MARKS_SKIP_COLOR, MARKS_SKIP_KIND));
+    els.markPalette.appendChild(skip);
   }
   $$('.mark-swatch', els.markPalette).forEach((b) => {
-    b.classList.toggle('active', b.dataset.color.toLowerCase() === String(state.marksColor).toLowerCase());
+    const curKind = state.marksKind === MARKS_SKIP_KIND ? MARKS_SKIP_KIND : '';
+    b.classList.toggle('active',
+      b.dataset.color.toLowerCase() === String(state.marksColor).toLowerCase() &&
+      (b.dataset.kind || '') === curKind);
   });
 }
 
@@ -847,19 +921,43 @@ function renderMarkGroups() {
   const groups = (state.marks && state.marks.groups) || [];
   if (els.markGroupEmpty) els.markGroupEmpty.hidden = groups.length > 0;
   for (const g of groups) {
+    const isSkip = g.kind === MARKS_SKIP_KIND;
     const row = document.createElement('div');
-    row.className = 'mark-group-row' + (g.id === state.activeGroupId ? ' active' : '');
+    row.className = 'mark-group-row' + (isSkip ? ' skip' : '') + (g.id === state.activeGroupId ? ' active' : '');
     row.dataset.id = g.id;
-    const col = document.createElement('input');
-    col.type = 'color';
-    col.className = 'mark-color';
-    col.value = g.color;
-    col.title = 'Part colour';
+    let col;
+    if (isSkip) {
+      col = document.createElement('span');
+      col.className = 'mark-color mark-skip-glyph';
+      col.title = 'Skip marker (this part is not generated)';
+      col.innerHTML = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 8l8 8M16 8l-8 8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+    } else {
+      col = document.createElement('input');
+      col.type = 'color';
+      col.className = 'mark-color';
+      col.value = g.color;
+      col.title = 'Part colour';
+      col.addEventListener('change', () => {
+        const v = normalizeMarksColor(col.value);
+        if (state.marks.groups.some((x) => x.id !== g.id && x.color.toLowerCase() === v.toLowerCase())) {
+          toast('Colour already used by another part');
+          col.value = g.color;
+          return;
+        }
+        g.color = v;
+        state.marksColor = v;
+        state.activeGroupId = g.id;
+        commitMarksHistory();
+        emitMarksChange();
+        updateMarksUI();
+        renderAll(); renderNow();
+      });
+    }
     const lab = document.createElement('input');
     lab.type = 'text';
     lab.className = 'ctl mark-label';
     lab.value = g.label;
-    lab.placeholder = 'label (' + g.color + ')';
+    lab.placeholder = 'label (' + (isSkip ? 'skip' : g.color) + ')';
     lab.title = 'Part label';
     const cnt = document.createElement('span');
     cnt.className = 'mark-count';
@@ -875,21 +973,6 @@ function renderMarkGroups() {
     row.addEventListener('click', (ev) => {
       if (ev.target.closest('input,button')) return;
       activateMarkGroup(g.id);
-    });
-    col.addEventListener('change', () => {
-      const v = normalizeMarksColor(col.value);
-      if (state.marks.groups.some((x) => x.id !== g.id && x.color.toLowerCase() === v.toLowerCase())) {
-        toast('Colour already used by another part');
-        col.value = g.color;
-        return;
-      }
-      g.color = v;
-      state.marksColor = v;
-      state.activeGroupId = g.id;
-      commitMarksHistory();
-      emitMarksChange();
-      updateMarksUI();
-      renderAll(); renderNow();
     });
     lab.addEventListener('input', () => {
       g.label = lab.value;
@@ -918,7 +1001,10 @@ function updateMarkActiveOnly() {
     row.classList.toggle('active', row.dataset.id === state.activeGroupId);
   });
   $$('.mark-swatch', els.markPalette || document).forEach((b) => {
-    b.classList.toggle('active', b.dataset.color.toLowerCase() === String(state.marksColor).toLowerCase());
+    const curKind = state.marksKind === MARKS_SKIP_KIND ? MARKS_SKIP_KIND : '';
+    b.classList.toggle('active',
+      b.dataset.color.toLowerCase() === String(state.marksColor).toLowerCase() &&
+      (b.dataset.kind || '') === curKind);
   });
   updateMarkActiveControls();
   updateMarksOptionsUI();
@@ -1357,6 +1443,8 @@ async function applyProjectData(data, opts = {}) {
     state.marks = data.marks ? normalizeMarksInput(data.marks) : emptyMarksDoc(state.imageName, state.imagePath);
     state.activeGroupId = state.marks.groups.length ? state.marks.groups[0].id : null;
     state.marksColor = state.marks.groups.length ? state.marks.groups[0].color : (state.marksColor || MARKS_PALETTE[0]);
+    state.marksKind = state.marks.groups.length && state.marks.groups[0].kind === MARKS_SKIP_KIND
+      ? MARKS_SKIP_KIND : '';
     markSelected = null; hoverMark = null;
     state.marksVisible = true;
     state.pristine = false; state.dirty = false;

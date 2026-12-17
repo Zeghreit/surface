@@ -108,6 +108,36 @@ def main() -> int:
               all(p["prompt"] == "" for p in dry["parts"]))
         check("dry_run: cost known 0 credits (dry_run)", dry["cost"]["known"] is True and dry["cost"]["credits"] == 0 and dry["cost"]["mode"] == "dry_run")
 
+        # skip marker: circle-X group is excluded from generation and kept in marks
+        skip_marks = {
+            "version": 1, "image": "concept.png", "width": 512, "height": 512,
+            "groups": [
+                {"id": "g1", "color": "#39ff14", "label": "head", "points": [[0.5, 0.265]]},
+                {"id": "gs", "kind": "skip", "color": "#000000", "label": "skip", "points": [[0.5, 0.7]]},
+            ],
+        }
+        skip_doc = surface_marks.validate_marks(skip_marks)
+        check("skip marks: canonical sidecar keeps kind=skip",
+              len(skip_doc["groups"]) == 2 and skip_doc["groups"][1].get("kind") == "skip" and
+              skip_doc["groups"][1]["color"] == "#000000", json.dumps(skip_doc))
+        skip_dry = split_by_masks.split_by_masks(image, marks=skip_marks, dry_run=True)
+        check("skip marks: dry_run excludes skip group from parts",
+              skip_dry["ok"] and len(skip_dry["parts"]) == 1 and
+              skip_dry["parts"][0]["label"] == "head", json.dumps(skip_dry.get("errors")))
+        old_skip_env = os.environ.get("SURFACE_BANANA")
+        os.environ["SURFACE_BANANA"] = "mock"
+        try:
+            skip_gen = split_by_masks.split_by_masks(image, marks=skip_marks, out_dir=tmp / "skip_out")
+        finally:
+            if old_skip_env is None:
+                os.environ.pop("SURFACE_BANANA", None)
+            else:
+                os.environ["SURFACE_BANANA"] = old_skip_env
+        skip_files = sorted(p.name for p in (tmp / "skip_out").glob("*.png")) if (tmp / "skip_out").exists() else []
+        check("skip marks: generation writes only the non-skip part",
+              skip_gen["ok"] and len(skip_gen["parts"]) == 1 and
+              skip_files == ["concept_head_01.png", "concept_mask_01.png"], str(skip_files))
+
         # overlay reference
         overlay_url = split_by_masks._overlay_data_url(img, merged, "g1")
         overlay_bytes = base64.b64decode(overlay_url.split(",", 1)[1])

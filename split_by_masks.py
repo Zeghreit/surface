@@ -75,16 +75,20 @@ def merged_groups(marks: dict) -> list[dict]:
     """Group points by colour/id defensively (one colour = one part)."""
     out: list[dict] = []
     for g in validate_marks(marks)["groups"]:
+        kind = "skip" if g.get("kind") == "skip" else ""
         color = g["color"].lower()
         gid = g["id"]
         hit = None
         for p in out:
-            if p["color"].lower() == color or p["id"] == gid:
+            if ((p.get("kind") or "") == kind and p["color"].lower() == color) or p["id"] == gid:
                 hit = p
                 break
         if hit is None:
-            out.append({"id": gid, "color": g["color"], "label": g["label"],
-                        "points": [list(pt) for pt in g["points"]]})
+            entry = {"id": gid, "color": "#000000" if kind == "skip" else g["color"],
+                     "label": g["label"], "points": [list(pt) for pt in g["points"]]}
+            if kind:
+                entry["kind"] = kind
+            out.append(entry)
         else:
             hit["points"].extend(list(pt) for pt in g["points"])
             if not hit.get("label") and g.get("label"):
@@ -153,8 +157,17 @@ def analyze_colored_mask(mask_img: Image.Image, groups: list[dict],
     return {"coverage": round(classified / total, 4), "parts": parts, "analyzed_size": [tw, th]}
 
 
-def make_overlay_image(img: Image.Image, groups: list[dict], target_id: str | None = None) -> Image.Image:
-    """Original concept + colored markers (target emphasized) + legend."""
+def _draw_skip_glyph(draw, x: float, y: float, r: float, width: int) -> None:
+    draw.ellipse((x - r, y - r, x + r, y + r), fill=(11, 13, 16, 235),
+                 outline=(255, 255, 255, 255), width=max(1, int(width)))
+    d = r * 0.5
+    draw.line((x - d, y - d, x + d, y + d), fill=(255, 255, 255, 255), width=max(1, int(width)))
+    draw.line((x - d, y + d, x + d, y - d), fill=(255, 255, 255, 255), width=max(1, int(width)))
+
+
+def make_overlay_image(img: Image.Image, groups: list[dict], target_id: str | None = None,
+                       skip_groups: list[dict] | None = None) -> Image.Image:
+    """Original concept + colored part markers + circle-X skip markers + legend."""
     base = img.convert("RGBA")
     w, h = base.size
     overlay = Image.new("RGBA", base.size, (0, 0, 0, 0))
@@ -176,6 +189,12 @@ def make_overlay_image(img: Image.Image, groups: list[dict], target_id: str | No
             else:
                 draw.ellipse((x - r, y - r, x + r, y + r), outline=color, width=max(2, r // 3))
                 draw.ellipse((x - r * 0.35, y - r * 0.35, x + r * 0.35, y + r * 0.35), fill=color)
+    skip_r = int(round(radius * 1.5))
+    for g in (skip_groups or []):
+        for pt in g.get("points") or []:
+            x = float(pt[0]) * w
+            y = float(pt[1]) * h
+            _draw_skip_glyph(draw, x, y, skip_r, max(2, skip_r // 4))
     # Legend box (top-left), with target emphasized.
     font_size = max(12, min(28, int(min(w, h) * 0.022)))
     font = _font(font_size)
@@ -185,24 +204,42 @@ def make_overlay_image(img: Image.Image, groups: list[dict], target_id: str | No
     line_h = int(font_size * 1.45)
     rows = []
     for g in groups:
-        rows.append((g["color"], effective_label(g), target is not None and g["id"] == target["id"]))
-    box_w = min(w - pad * 2, max(int(draw.textlength(f"{c} = {lbl}", font=font)) for c, lbl, _ in rows) + sw + pad * 3) if rows else 0
+        rows.append({"kind": "", "color": g["color"], "label": effective_label(g),
+                     "is_target": target is not None and g["id"] == target["id"]})
+    for g in (skip_groups or []):
+        rows.append({"kind": "skip", "color": "#000000", "label": "skip - do not generate",
+                     "is_target": False})
+
+    def row_text(row: dict) -> str:
+        prefix = "* " if row["is_target"] else "  "
+        if row["kind"] == "skip":
+            return prefix + "X = skip - do not generate"
+        return prefix + f"{row['color']} = {row['label']}"
+
+    box_w = (min(w - pad * 2, max(int(draw.textlength(row_text(r), font=font)) for r in rows)
+                 + sw + pad * 3) if rows else 0)
     box_h = line_h * len(rows) + pad * 2
     if box_w > 0 and box_h < h:
         x0, y0 = pad, pad
         draw.rectangle((x0, y0, x0 + box_w, y0 + box_h), fill=(11, 13, 16, 195),
                        outline=(238, 241, 244, 200), width=max(1, font_size // 12))
-        for i, (c, lbl, is_target) in enumerate(rows):
+        for i, row in enumerate(rows):
             yy = y0 + pad + i * line_h
-            draw.rectangle((x0 + pad, yy + max(1, line_h // 5), x0 + pad + sw, yy + max(1, line_h // 5) + sw),
-                           fill=_rgba(c, 255), outline=(255, 255, 255, 220), width=1)
-            text = ("* " if is_target else "  ") + f"{c} = {lbl}"
-            draw.text((x0 + pad + sw + pad // 2, yy), text, fill=(238, 241, 244, 255), font=bold)
+            cx = x0 + pad + sw / 2
+            cy = yy + max(1, line_h // 5) + sw / 2
+            if row["kind"] == "skip":
+                _draw_skip_glyph(draw, cx, cy, sw * 0.42, max(1, font_size // 12))
+            else:
+                draw.rectangle((x0 + pad, yy + max(1, line_h // 5),
+                                x0 + pad + sw, yy + max(1, line_h // 5) + sw),
+                               fill=_rgba(row["color"], 255), outline=(255, 255, 255, 220), width=1)
+            draw.text((x0 + pad + sw + pad // 2, yy), row_text(row),
+                      fill=(238, 241, 244, 255), font=bold)
     return Image.alpha_composite(base, overlay).convert("RGB")
 
-
-def _overlay_data_url(img: Image.Image, groups: list[dict], target_id: str | None = None) -> str:
-    out = make_overlay_image(img, groups, target_id)
+def _overlay_data_url(img: Image.Image, groups: list[dict], target_id: str | None = None,
+                      skip_groups: list[dict] | None = None) -> str:
+    out = make_overlay_image(img, groups, target_id, skip_groups=skip_groups)
     buf = io.BytesIO()
     out.save(buf, format="PNG")
     return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
@@ -333,10 +370,11 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
     else:
         marks_obj = load_marks(marks, base_dir=image_path.parent)
     all_groups = merged_groups(marks_obj)
-    groups = all_groups
+    skip_groups = [g for g in all_groups if g.get("kind") == "skip"]
+    groups = [g for g in all_groups if g.get("kind") != "skip"]
     if part_ids:
         wanted = {str(pid) for pid in part_ids}
-        groups = [g for g in all_groups if g["id"] in wanted]
+        groups = [g for g in groups if g["id"] in wanted]
     out_path = Path(out_dir).expanduser().resolve() if out_dir else image_path.parent
     try:
         part_timeout = float(timeout_s) if timeout_s is not None else float(os.environ.get("SURFACE_SPLIT_PART_TIMEOUT_S", "240"))
@@ -359,7 +397,9 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                             "cost": {"known": True, "credits": 0, "mode": "none"}})
         return base_result
     if not groups:
-        base_result.update({"ok": False, "errors": ["marks has no groups with points"],
+        msg = ("marks has no parts to generate (all groups are skip markers)"
+               if skip_groups else "marks has no groups with points")
+        base_result.update({"ok": False, "errors": [msg],
                             "cost": {"known": True, "credits": 0, "mode": "none"}})
         return base_result
     if not dry_run and cancel_event is not None and cancel_event.is_set():
@@ -401,7 +441,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
 
     try:
         res = _generate_with_bridge(
-            MASK_PROMPT, _overlay_data_url(base_img, groups, None), part_timeout,
+            MASK_PROMPT, _overlay_data_url(base_img, groups, None, skip_groups=skip_groups), part_timeout,
             new_chat=True, attach=True, cancel_event=cancel_event, proc_hook=proc_hook,
             retries=SPLIT_RETRIES, validate="image", model=MODEL_NAME, skill=SKILL_NAME,
             expect=1 + len(groups))
