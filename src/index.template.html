@@ -388,7 +388,10 @@
 
 <div id="modal-split" class="modal" hidden>
   <div class="dialog split-dialog" role="dialog" aria-modal="true" aria-labelledby="splitTitle">
-    <h2 id="splitTitle">Split by masks</h2>
+    <div class="split-head">
+      <h2 id="splitTitle">Split by masks</h2>
+      <button id="splitMinimize" class="btn tiny" type="button" title="Minimize — generated parts stay in this window">Minimize</button>
+    </div>
     <div class="sub">One isolated concept per marked part · plan before generation</div>
     <div id="splitPlan" class="split-plan"></div>
     <div class="grid2">
@@ -401,11 +404,24 @@
     </label>
     <div id="splitMsg" class="note"></div>
     <div class="dialog-actions">
+      <button id="splitApply" class="btn ok" type="button" hidden>Apply parts</button>
       <button id="splitCancel" class="btn" type="button">Cancel</button>
       <button id="splitRefresh" class="btn small" type="button">Re-plan</button>
       <button id="splitGenerate" class="btn signal" type="button">Generate parts</button>
     </div>
   </div>
+</div>
+
+<div id="splitMini" class="split-mini" hidden>
+  <span id="splitMiniText">Split by masks</span>
+  <button id="splitMiniRestore" class="btn tiny" type="button">Restore</button>
+  <button id="splitMiniApply" class="btn tiny ok" type="button" hidden>Apply parts</button>
+</div>
+
+<div id="partEditBar" class="part-edit-bar" hidden>
+  <span id="partEditText">Editing generated part</span>
+  <button id="partEditSave" class="btn tiny ok" type="button">Save part</button>
+  <button id="partEditBack" class="btn tiny" type="button">Back to split</button>
 </div>
 
 <div id="modal-help" class="modal" hidden>

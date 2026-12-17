@@ -495,6 +495,42 @@ def _marks_sidecar_save(image: str, marks, out_dir: str = "", name: str = "") ->
     return {"ok": True, "path": str(sidecar), "image": str(p), "marks": surface_marks.load_marks(sidecar)}
 
 
+def split_part_save(path: str, image_data_url: str, out_dir: str | Path | None = None) -> dict:
+    """Replace one generated Split part image with the edited Surface canvas."""
+    raw_path = str(path or "").strip()
+    if not raw_path:
+        raise ValueError("path is required")
+    target = Path(raw_path).expanduser()
+    if not target.is_absolute():
+        target = Path(out_dir) / target if out_dir else ROOT / target
+    target = target.resolve()
+    if target.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+        raise ValueError("path is not an image file")
+    if not target.exists() or not target.is_file():
+        raise FileNotFoundError(f"generated part not found: {target}")
+    mime, raw = parse_data_url(str(image_data_url or ""))
+    if mime not in ("image/png", "image/jpeg", "image/webp"):
+        raise ValueError("image must be a PNG/JPEG/WebP data URL")
+    try:
+        from io import BytesIO
+        from PIL import Image as _PILImage
+        im = _PILImage.open(BytesIO(raw))
+        im.load()
+    except Exception as e:  # noqa: BLE001
+        raise ValueError(f"edited part is not a readable image: {e}") from e
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        tmp.write_bytes(raw)
+        os.replace(tmp, target)
+    finally:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except Exception:
+            pass
+    return {"ok": True, "path": str(target), "bytes": target.stat().st_size}
+
+
 def _split_request(body: dict) -> dict:
     import split_by_masks
     dry_run = bool(body.get("dry_run"))
@@ -699,7 +735,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         path = urllib.parse.urlsplit(self.path).path
-        if path not in ("/api/banana", "/api/marks/save", "/api/split_by_masks", "/api/split_cancel"):
+        if path not in ("/api/banana", "/api/marks/save", "/api/split_by_masks",
+                        "/api/split_cancel", "/api/split_part_save"):
             self._json(404, {"ok": False, "error": "unknown route"})
             return
         try:
@@ -726,6 +763,9 @@ class Handler(BaseHTTPRequestHandler):
                 )
             elif path == "/api/split_cancel":
                 result = _split_cancel(body.get("task_id"))
+            elif path == "/api/split_part_save":
+                result = split_part_save(body.get("path"), body.get("image"),
+                                         body.get("out_dir"))
             else:
                 result = _split_request(body)
             self._json(200, result)

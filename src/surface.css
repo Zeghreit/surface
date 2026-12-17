@@ -314,6 +314,14 @@ input[type=checkbox] { accent-color: var(--accent-mode); width: 16px; height: 16
   background: var(--bg); border: var(--rule) solid var(--line); box-shadow: 0 8px 24px rgb(0 0 0 / .55);
   image-rendering: pixelated; }
 .split-dialog { width: min(640px, 100%); }
+.split-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.split-head h2 { margin: 0; }
+.split-mini { position: fixed; left: 16px; bottom: 16px; z-index: 130; display: flex; align-items: center; gap: 8px;
+  padding: 8px 10px; background: var(--panel); border: var(--rule) solid var(--line); box-shadow: 0 8px 24px rgba(0,0,0,.45);
+  font-family: var(--mono); font-size: 10px; letter-spacing: .04em; }
+.part-edit-bar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 140; display: flex;
+  align-items: center; gap: 8px; padding: 8px 12px; background: var(--panel); border: var(--rule) solid var(--accent-mode);
+  box-shadow: 0 8px 24px rgba(0,0,0,.5); font-family: var(--mono); font-size: 10px; letter-spacing: .04em; }
 .split-plan { display: flex; flex-direction: column; gap: 6px; max-height: 42vh; overflow-y: auto; }
 .split-part { display: flex; align-items: flex-start; gap: 8px; padding: 8px; background: var(--panel2); border: var(--rule) solid var(--line); }
 .split-part.generating { border-left: 3px solid var(--accent-mode); }

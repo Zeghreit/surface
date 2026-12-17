@@ -157,7 +157,9 @@ function cacheEls() {
     'markPalette', 'markGroupList', 'markGroupEmpty', 'markActiveControls', 'markLabelInput',
     'markClearGroup', 'markDeleteGroup', 'markActiveInfo', 'fileMarks', 'loupe',
     'modal-split', 'splitPlan', 'splitStylePrompt', 'splitExtraPrompt', 'splitForce',
-    'splitMsg', 'splitCancel', 'splitRefresh', 'splitGenerate',
+    'splitMsg', 'splitCancel', 'splitRefresh', 'splitGenerate', 'splitMinimize',
+    'splitApply', 'splitMini', 'splitMiniText', 'splitMiniRestore', 'splitMiniApply',
+    'partEditBar', 'partEditText', 'partEditSave', 'partEditBack',
     'exportMarksRow', 'exportMarks', 'exportMarksName'
   ];
   for (const id of ids) els[id] = document.getElementById(id);
@@ -1314,8 +1316,8 @@ async function openImageFromSrc(src, name = 'Image') {
   return img;
 }
 
-function saveProject() {
-  const data = {
+function projectData() {
+  return {
     app: 'surface', version: VERSION, w: state.w, h: state.h,
     bgColor: state.bgColor, active: state.active,
     imageName: state.imageName, imagePath: state.imagePath,
@@ -1325,24 +1327,12 @@ function saveProject() {
       data: l.canvas.toDataURL('image/png')
     }))
   };
-  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
-  downloadBlob(blob, 'surface-project.surface.json');
-  toast('Project saved');
 }
 
-async function openProjectFile(file) {
-  if (!file) return;
-  if (state.dirty && !(await uiConfirm('Open project?', 'Unsaved changes to the current canvas will be lost.'))) return;
-  let data;
-  try {
-    data = JSON.parse(await file.text());
-  } catch (err) {
-    toast('Not a Surface project');
-    return;
-  }
+async function applyProjectData(data, opts = {}) {
   if (!data || data.app !== 'surface' || !Array.isArray(data.layers)) {
-    toast('Not a Surface project');
-    return;
+    if (!opts.silent) toast('Not a Surface project');
+    return false;
   }
   try {
     const imgs = await Promise.all(data.layers.map((l) => loadImage(l.data)));
@@ -1376,10 +1366,32 @@ async function openProjectFile(file) {
     fitView(); updateDocInfo(); updateEmptyHint(); renderNow();
     renderLayersPanel(); syncLayerProps(); updateHistoryUI();
     updateMarksUI(); emitMarksChange();
-    toast('Project opened');
+    if (!opts.silent) toast('Project opened');
+    return true;
   } catch (err) {
-    toast('Project failed to open');
+    if (!opts.silent) toast('Project failed to open');
+    return false;
   }
+}
+
+function saveProject() {
+  const data = projectData();
+  const blob = new Blob([JSON.stringify(data)], { type: 'application/json' });
+  downloadBlob(blob, 'surface-project.surface.json');
+  toast('Project saved');
+}
+
+async function openProjectFile(file) {
+  if (!file) return;
+  if (state.dirty && !(await uiConfirm('Open project?', 'Unsaved changes to the current canvas will be lost.'))) return;
+  let data;
+  try {
+    data = JSON.parse(await file.text());
+  } catch (err) {
+    toast('Not a Surface project');
+    return;
+  }
+  await applyProjectData(data);
 }
 
 function downloadBlob(blob, filename) {
@@ -2710,6 +2722,9 @@ let splitImageName = '';
 let splitMarks = null;
 let splitTimer = null;
 let splitActiveTaskId = '';
+let splitPlanKey = '';
+let splitHostState = { available: false, canApply: false, pending: 0, applying: false };
+let partEdit = null;
 
 function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
@@ -2867,6 +2882,19 @@ function renderSplitPlan(data) {
     const hasImages = !!(p.images && p.images.length);
     const failed = p._status === 'error' || (!!p._error && !hasImages);
     if (hasImages) {
+      const edit = document.createElement('button');
+      edit.type = 'button';
+      edit.className = 'btn tiny split-edit';
+      edit.dataset.partId = p.id;
+      edit.textContent = 'Edit';
+      edit.title = 'Edit this generated part in Surface, keeping the Split plan';
+      edit.disabled = splitBusy;
+      edit.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        editSplitPart(p.id);
+      });
+      item.appendChild(edit);
       const redo = document.createElement('button');
       redo.type = 'button';
       redo.className = 'btn tiny split-redo';
@@ -2912,24 +2940,113 @@ function renderSplitPlan(data) {
     err.textContent = 'Errors: ' + data.errors.join(' | ');
     els.splitPlan.appendChild(err);
   }
+  updateSplitMini();
+}
+
+function splitPlanKeyNow() {
+  return JSON.stringify({
+    marks: getMarks(), image: state.imageName || '', path: state.imagePath || ''
+  });
+}
+
+function updateSplitMini() {
+  if (!els.splitMiniText) return;
+  const data = splitPlanData;
+  if (!data) { els.splitMiniText.textContent = 'Split by masks'; return; }
+  const parts = data.parts || [];
+  const done = parts.filter((p) => p.images && p.images.length).length;
+  const label = splitBusy ? 'generating…' : `${done}/${parts.length} part(s)`;
+  els.splitMiniText.textContent = `Split by masks · ${label}`;
+}
+
+function requestSplitHostState() {
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'surface-host-request' }, '*');
+    }
+  } catch (err) { /* not embedded */ }
+}
+
+function updateSplitHostUI() {
+  for (const b of [els.splitApply, els.splitMiniApply]) {
+    if (!b) continue;
+    b.hidden = !splitHostState.available;
+    if (!splitHostState.available) continue;
+    b.textContent = splitHostState.applying ? 'Applying…'
+      : (splitHostState.pending ? `Apply parts (${splitHostState.pending})` : 'Apply parts');
+    b.disabled = !splitHostState.canApply || !!splitHostState.applying;
+  }
+}
+
+function applyPartsFromSplit() {
+  if (!splitHostState.available) return;
+  splitHostState.applying = true;
+  updateSplitHostUI();
+  try {
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: 'surface-split-apply' }, '*');
+    }
+  } catch (err) { /* not embedded */ }
+  setTimeout(() => {
+    if (splitHostState.applying) {
+      splitHostState.applying = false;
+      updateSplitHostUI();
+      requestSplitHostState();
+    }
+  }, 4000);
 }
 
 function openSplitDialog() {
   if (!els['modal-split']) return;
+  if (partEdit) { toast('Finish editing the generated part first'); return; }
   if (!getMarks()) { toast('Place at least one mark first'); return; }
+  els.splitMini.hidden = true;
   els['modal-split'].hidden = false;
-  els.splitMsg.textContent = '';
-  els.splitPlan.innerHTML = '';
-  splitPlanData = null;
-  splitGenerateLabel('Generate parts');
-  requestSplitPlan();
+  const samePlan = !!(splitPlanData && splitPlanData.ok && splitPlanKey &&
+    splitPlanKey === splitPlanKeyNow());
+  if (samePlan) {
+    renderSplitPlan(splitPlanData);
+    updateSplitMini();
+  } else {
+    els.splitMsg.textContent = '';
+    els.splitPlan.innerHTML = '';
+    splitPlanData = null;
+    splitPlanKey = '';
+    splitGenerateLabel('Generate parts');
+    requestSplitPlan();
+  }
+  requestSplitHostState();
+  updateSplitHostUI();
+}
+
+function minimizeSplitDialog() {
+  if (!els['modal-split'] || els['modal-split'].hidden) return;
+  els['modal-split'].hidden = true;
+  updateSplitMini();
+  els.splitMini.hidden = false;
+  updateSplitHostUI();
+  requestSplitHostState();
+}
+
+function restoreSplitDialog() {
+  if (!els.splitMini) return;
+  els.splitMini.hidden = true;
+  if (splitPlanData) {
+    els['modal-split'].hidden = false;
+    renderSplitPlan(splitPlanData);
+  } else {
+    openSplitDialog();
+  }
+  requestSplitHostState();
+  updateSplitHostUI();
 }
 
 function closeSplitDialog() {
   if (splitBusy) {
     cancelSplitRun();
   }
-  els['modal-split'].hidden = true;
+  if (els['modal-split']) els['modal-split'].hidden = true;
+  if (els.splitMini) els.splitMini.hidden = true;
 }
 
 async function cancelSplitTask() {
@@ -2992,6 +3109,7 @@ async function requestSplitPlan() {
     data.maskStatus = data.mask_prompt ? 'pending' : null;
     data.maskError = '';
     splitPlanData = data;
+    splitPlanKey = splitPlanKeyNow();
     renderSplitPlan(data);
     if (data.ok) {
       els.splitMsg.textContent = `${data.parts.length} part(s) planned · out: ${data.out_dir}. Confirm with “Generate parts” — a new chat generates the color mask first, then parts extracted by it (Gemini/banana bridge, may spend quota).`;
@@ -3178,6 +3296,7 @@ async function runSplitParts(pending, opts = {}) {
   } finally {
     stopSplitTimer();
     splitBusy = false;
+    updateSplitMini();
     splitAbort = null;
     splitActiveTaskId = '';
     els.splitCancel.disabled = false;
@@ -3226,6 +3345,63 @@ async function redoSplitPart(partId) {
   const part = data.parts.find((p) => p.id === partId);
   if (!part) return;
   await runSplitParts([part], { redo: true });
+}
+
+async function editSplitPart(partId) {
+  if (splitBusy) { toast('Wait for generation to finish'); return; }
+  const data = splitPlanData;
+  const part = data && (data.parts || []).find((p) => p.id === partId);
+  if (!part || !(part.images && part.images.length)) { toast('Generate this part first'); return; }
+  const src = (part.images_data && part.images_data[0]) || '';
+  if (!src) { toast('Part image is not available for editing'); return; }
+  const snapshot = projectData();
+  partEdit = { partId, part, data, snapshot };
+  els['modal-split'].hidden = true;
+  els.splitMini.hidden = true;
+  try {
+    await openImageFromSrc(src, (part.label || part.slug || 'part') + '.png');
+    state.dirty = false;
+    updateHistoryUI();
+    els.partEditText.textContent = `Editing generated part: ${part.label || part.slug || partId}`;
+    els.partEditBar.hidden = false;
+  } catch (err) {
+    partEdit = null;
+    await applyProjectData(snapshot, { silent: true });
+    els.partEditBar.hidden = true;
+    els['modal-split'].hidden = false;
+    renderSplitPlan(data);
+    toast('Could not open part for editing');
+  }
+}
+
+async function finishPartEdit(save) {
+  const pe = partEdit;
+  if (!pe) return;
+  if (save) {
+    try {
+      const canvas = flattenToCanvas(true);
+      const dataUrl = canvas.toDataURL('image/png');
+      const res = await fetch(bridgeUrl('api/split_part_save'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: pe.part.images[0], image: dataUrl })
+      });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j || !j.ok) throw new Error((j && j.error) || ('HTTP ' + res.status));
+      pe.part.images_data = [dataUrl];
+      pe.part._editedAt = Date.now();
+    } catch (err) {
+      toast('Save part failed: ' + (err && err.message ? err.message : err));
+      return;
+    }
+  }
+  partEdit = null;
+  els.partEditBar.hidden = true;
+  await applyProjectData(pe.snapshot, { silent: true });
+  els['modal-split'].hidden = false;
+  renderSplitPlan(pe.data);
+  updateSplitHostUI();
+  requestSplitHostState();
+  if (save) toast('Part saved');
 }
 
 /* ------------------------------------------------------------- UI helpers --- */
@@ -3650,6 +3826,20 @@ function setupEvents() {
   });
   els.splitRefresh.addEventListener('click', () => requestSplitPlan());
   els.splitGenerate.addEventListener('click', generateSplitParts);
+  els.splitMinimize.addEventListener('click', minimizeSplitDialog);
+  els.splitApply.addEventListener('click', applyPartsFromSplit);
+  els.splitMiniRestore.addEventListener('click', restoreSplitDialog);
+  els.splitMiniApply.addEventListener('click', applyPartsFromSplit);
+  els.partEditSave.addEventListener('click', () => finishPartEdit(true));
+  els.partEditBack.addEventListener('click', () => finishPartEdit(false));
+  window.addEventListener('message', (ev) => {
+    const d = ev.data;
+    if (!d || d.type !== 'surface-host-state') return;
+    splitHostState = {
+      available: true, canApply: !!d.canApply, pending: Number(d.pending || 0), applying: false
+    };
+    updateSplitHostUI();
+  });
 
   // files
   els.fileOpen.addEventListener('change', async () => {

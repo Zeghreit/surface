@@ -334,6 +334,41 @@ async function main() {
       bodies3.length >= 3 && bodies3[2].part_ids.length === 1 && bodies3[2].part_ids[0] === 'g1' && bodies3[2].phase === undefined && bodies3[2].follow_up === undefined && bodies3[2].command === undefined && bodies3[2].task_id !== bodies2[1].task_id && fs.existsSync(path.join(outDir, `${stem}_head_02.png`)),
       JSON.stringify(bodies3.map(b => ({ part_ids: b.part_ids, phase: b.phase, follow_up: b.follow_up })).slice(2)));
     check('split UI: Redo keeps both part thumbnails and enables Redo again', await st("document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .thumb img').length === 2 && document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .split-redo').length === 2 && !document.querySelector('#splitPlan .split-part:not(.split-mask) .split-redo').disabled"));
+
+    // Minimize keeps generated parts; closing and reopening does not lose them.
+    const bodiesBeforeMin = (await st('window.__splitBodies')).length;
+    await clickSel('#splitMinimize');
+    await waitFor("document.getElementById('modal-split').hidden && !document.getElementById('splitMini').hidden");
+    check('split UI: Minimize keeps generated parts in the mini bar', await st("document.getElementById('splitMiniText').textContent.includes('2/2 part(s)')"));
+    await clickSel('#splitMiniRestore');
+    await waitFor("!document.getElementById('modal-split').hidden && document.getElementById('splitMini').hidden");
+    check('split UI: Restore brings generated parts back without re-planning', await st("document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .thumb img').length === 2 && window.__splitBodies.length === " + bodiesBeforeMin));
+    await clickSel('#splitCancel');
+    await waitFor("document.getElementById('modal-split').hidden");
+    await clickSel('#marksSplitBtn2');
+    await waitFor("!document.getElementById('modal-split').hidden && document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .thumb img').length === 2");
+    check('split UI: closing and reopening Split keeps generated parts', await st("window.__splitBodies.length === " + bodiesBeforeMin));
+
+    // Edit a generated part inside Surface; Save writes the part file, restores source and plan.
+    const headFile = path.join(outDir, `${stem}_head_01.png`);
+    const headBefore = fs.readFileSync(headFile);
+    await clickSel('#splitPlan .split-part:not(.split-mask) .split-edit');
+    await waitFor("!document.getElementById('partEditBar').hidden && document.getElementById('modal-split').hidden");
+    check('split UI: Edit opens the generated part with a part-edit bar', await st("document.getElementById('partEditText').textContent.includes('Editing generated part')"));
+    const beforePartPix = await st("(() => { const c = Surface.flattenToCanvas(true); const d = c.getContext('2d').getImageData(80, 70, 1, 1).data; return [d[0],d[1],d[2],d[3]]; })()");
+    await clickSel("[data-tool='brush']");
+    await drag([[40, 40], [140, 90]], 6);
+    const afterPartPix = await st("(() => { const c = Surface.flattenToCanvas(true); const d = c.getContext('2d').getImageData(80, 70, 1, 1).data; return [d[0],d[1],d[2],d[3]]; })()");
+    check('split UI: generated part is editable in Surface', JSON.stringify(beforePartPix) !== JSON.stringify(afterPartPix), JSON.stringify({ beforePartPix, afterPartPix }));
+    await clickSel('#partEditSave');
+    await waitFor("document.getElementById('partEditBar').hidden && !document.getElementById('modal-split').hidden");
+    await sleep(200);
+    const sourceRestored = await st("Surface.state.w === 400 && Surface.state.h === 300 && Surface.getMarks().groups.length === 2 && document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .thumb img').length === 2");
+    check('split UI: Save part writes the edited file and restores source + generated parts',
+      fs.readFileSync(headFile) !== headBefore && sourceRestored);
+    check('split UI: source canvas unchanged after part edit',
+      pixelEq(await st("(() => { const c = Surface.flattenToCanvas(true); const d = c.getContext('2d').getImageData(130, 110, 1, 1).data; return [d[0],d[1],d[2]]; })()"), [40, 50, 70]));
+
     await ev("(() => { if (window.__origFetch) { window.fetch = window.__origFetch; window.__origFetch = null; } return true; })()");
     const genPix = await st("(() => { const c = Surface.flattenToCanvas(true); const d = c.getContext('2d').getImageData(130, 110, 1, 1).data; return [d[0],d[1],d[2]]; })()");
     check('split UI: canvas/export unchanged after split', pixelEq(genPix, [40, 50, 70]), String(genPix));

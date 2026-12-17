@@ -130,6 +130,22 @@ def main() -> int:
         check("generate: mock cost known 0 credits", gen["cost"]["known"] is True and gen["cost"]["credits"] == 0 and gen["cost"]["mode"] == "mock")
         check("generate: metadata has points/bbox/images/target",
               all(p["points"] and p["bbox"] and p["target"] == p["images"][0] for p in gen["parts"]))
+        # editing one generated part writes back to its file
+        edit_target = files[1]
+        before_edit = edit_target.read_bytes()
+        edited_buf = io.BytesIO()
+        Image.new("RGB", (32, 32), (200, 40, 60)).save(edited_buf, "PNG")
+        edit_data_url = "data:image/png;base64," + base64.b64encode(edited_buf.getvalue()).decode("ascii")
+        saved = surface_server.split_part_save(str(edit_target), edit_data_url)
+        check("split_part_save: replaces generated part image on disk",
+              saved.get("ok") and edit_target.exists() and edit_target.read_bytes() != before_edit and
+              Image.open(edit_target).getpixel((0, 0))[:3] == (200, 40, 60), str(saved))
+        try:
+            surface_server.split_part_save(str(tmp / "bad.txt"), edit_data_url)
+            bad_edit = False
+        except Exception:
+            bad_edit = True
+        check("split_part_save: rejects non-image path", bad_edit)
 
         # one-shot turn: one fresh chat + reference upload, all images in one reply
         calls = []
