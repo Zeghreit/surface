@@ -44,8 +44,6 @@ VERSION = "1.0"
 EXT = "png"
 SPLIT_RETRIES = 3
 MASK_PROMPT = "Make color mask of parts marked by dots."
-GO_ON_PROMPT = "go on"
-NEXT_PROMPT = "next"
 SKILL_NAME = "af-slicer"
 MODEL_NAME = "Neon"
 
@@ -92,117 +90,6 @@ def merged_groups(marks: dict) -> list[dict]:
             if not hit.get("label") and g.get("label"):
                 hit["label"] = g["label"]
     return out
-
-
-def build_part_prompt(image_name: str, groups: list[dict], target: dict,
-                      style_prompt: str = "", extra_prompt: str = "") -> str:
-    legend = "\n".join(
-        f"- {g['color']} = {effective_label(g)}" for g in groups
-    )
-    target_label = effective_label(target)
-    lines = [
-        "You are preparing an isolated production concept for one part from the attached reference concept image.",
-        f"Source concept image: {image_name}.",
-        "The colored dots and rings on the reference mark parts of the concept; one color = one part, and a part can have many markers.",
-        "LEGEND (color = part label):",
-        legend,
-        "I will ask for the required parts one by one in this chat; this first message asks for the first part. Keep the attached reference in mind for the follow-up requests.",
-        f"TARGET PART TO EXTRACT: {target['color']} = {target_label}",
-        "TASK: Extract ONLY the target part as a single isolated concept asset on a clean, neutral, flat mid-grey background, centered with generous margins.",
-        "Preserve the original concept's art style, colors, materials, proportions, silhouette and lighting. Do not include the rest of the character, other parts, environment, scenery or text.",
-        "All colored markers and legend annotations on the reference are guides only: DO NOT draw any colored dots, rings, outlines, labels, legend or guide lines in the result.",
-        "Return one image that contains only the isolated part.",
-    ]
-    if style_prompt:
-        lines.append("Style prompt: " + str(style_prompt).strip())
-    if extra_prompt:
-        lines.append("Extra prompt: " + str(extra_prompt).strip())
-    return "\n".join(lines)
-
-
-def build_followup_prompt(groups: list[dict], target: dict,
-                          style_prompt: str = "", extra_prompt: str = "") -> str:
-    """Follow-up directive for the same new chat: no new image upload, next part only."""
-    target_label = effective_label(target)
-    legend = "; ".join(f"{g['color']} = {effective_label(g)}" for g in groups)
-    lines = [
-        "Continue in the same chat using the reference concept image and its color legend that you received in the first message.",
-        f"LEGEND (color = part label): {legend}",
-        f"NEXT PART TO EXTRACT: {target['color']} = {target_label}",
-        "Generate ONLY this next part as a single isolated concept asset on a clean, neutral, flat mid-grey background, centered with generous margins.",
-        "Keep exactly the same art style, colors, materials, proportions, silhouette and lighting as the reference concept. Do not include the rest of the character, other parts, environment, scenery or text.",
-        "All colored markers and the legend on the reference are guides only: DO NOT draw any colored dots, rings, outlines, labels, legend or guide lines in the result.",
-        "Return one image that contains only this isolated part.",
-    ]
-    if style_prompt:
-        lines.append("Style prompt: " + str(style_prompt).strip())
-    if extra_prompt:
-        lines.append("Extra prompt: " + str(extra_prompt).strip())
-    return "\n".join(lines)
-
-
-def build_mask_prompt(image_name: str, groups: list[dict],
-                      targets: list[dict] | None = None,
-                      style_prompt: str = "", extra_prompt: str = "") -> str:
-    """First request in a new chat: generate the mask and set up the 'next part' order."""
-    targets = targets or groups
-    legend = "\n".join(f"- {g['color']} = {effective_label(g)}" for g in groups)
-    order = "\n".join(
-        f"{i}. {g['color']} = {effective_label(g)}" for i, g in enumerate(targets, 1)
-    )
-    lines = [
-        "You are creating a COLORED SEGMENTATION MASK and then extracting the marked parts on request in this chat.",
-        f"Source concept image: {image_name}.",
-        "The colored dots and rings on the reference are seed points; one color = one part.",
-        "LEGEND (color = part label):",
-        legend,
-        "STEP 1 — COLORED MASK: Produce ONE flat colored mask image aligned exactly with the reference concept. Fill EVERY pixel of each marked part region with that part's legend color. The whole part must be covered, not only the seed dots: for example, if a seed sits on the face, fill the entire head region. Leave the background and unmarked parts solid black (#000000). Use only the exact legend colors. No shading, gradients, texture, outlines, labels, text, marker dots, extra objects or style changes — only flat colored part regions on black. Reply to this first message with the mask image only and wait for my next message.",
-        "STEP 2 — PART EXTRACTION ON 'next part': After the mask, I will send the exact message `next part` repeatedly. Each time I send `next part`, extract ONLY the next part in this exact order (one image per message):",
-        order,
-        "For each `next part`: using the reference concept and the colored mask, extract the ENTIRE region of that part's legend color (not just the marker point and not only a small feature such as the eyes). Generate that single part as an isolated concept asset on a clean, neutral, flat mid-grey background, centered with generous margins.",
-        "Keep the original concept's art style, colors, materials, proportions, silhouette and lighting. Do not include other parts, the rest of the character, environment, scenery or text.",
-        "DO NOT draw the colored mask colors, marker dots, rings, outlines, labels or legend in the result; they are guides only.",
-        "Ignore earlier parts and never repeat a part: on every `next part` always produce the next item in the order above, even if a previous part failed or was rejected. Return one image containing only the isolated part.",
-    ]
-    if style_prompt:
-        lines.append("Style prompt: " + str(style_prompt).strip())
-    if extra_prompt:
-        lines.append("Extra prompt: " + str(extra_prompt).strip())
-    lines.append("Keep these instructions for the whole chat.")
-    return "\n".join(lines)
-
-
-def build_mask_part_prompt(image_name: str, groups: list[dict], target: dict,
-                           mask_bbox: list[float] | None = None,
-                           style_prompt: str = "", extra_prompt: str = "") -> str:
-    """Follow-up directive in the same chat: extract a part using the generated mask."""
-    legend = "; ".join(f"{g['color']} = {effective_label(g)}" for g in groups)
-    target_label = effective_label(target)
-    lines = [
-        "Using the reference concept image and the COLORED SEGMENTATION MASK you generated in this same chat, extract ONE part.",
-        f"LEGEND (color = part label): {legend}",
-        f"TARGET PART TO EXTRACT: {target['color']} = {target_label}",
-        "The target part is the ENTIRE region filled with this color in the colored mask (all pixels of that color), not just a marker point and not only a small feature such as the eyes.",
-    ]
-    if mask_bbox and len(mask_bbox) == 4:
-        try:
-            x0, y0, x1, y1 = [float(v) for v in mask_bbox]
-            lines.append(
-                f"The target region in the mask covers approximately x={int(round(x0 * 100))}%–{int(round(x1 * 100))}%, "
-                f"y={int(round(y0 * 100))}%–{int(round(y1 * 100))}% of the frame.")
-        except (TypeError, ValueError):
-            pass
-    lines += [
-        "TASK: Extract ONLY that target part as a single isolated concept asset on a clean, neutral, flat mid-grey background, centered with generous margins.",
-        "Keep the original concept's art style, colors, materials, proportions, silhouette and lighting. Do not include other parts, the rest of the character, environment, scenery or text.",
-        "DO NOT draw the colored mask colors, marker dots, rings, outlines, labels or legend in the result; they are guides only.",
-        "Return one image containing only this isolated part.",
-    ]
-    if style_prompt:
-        lines.append("Style prompt: " + str(style_prompt).strip())
-    if extra_prompt:
-        lines.append("Extra prompt: " + str(extra_prompt).strip())
-    return "\n".join(lines)
 
 
 def analyze_colored_mask(mask_img: Image.Image, groups: list[dict],
@@ -342,6 +229,22 @@ def next_target(out_dir: Path, stem: str, slug: str, ext: str = EXT, force: bool
         n += 1
 
 
+def _part_target(out_path: Path, stem: str, slug: str, used_targets: set[str], force: bool) -> Path:
+    target = next_target(out_path, stem, slug, EXT, force)
+    if str(target) in used_targets:
+        target = next_target(out_path, stem, slug, EXT, False)
+        while str(target) in used_targets:
+            n = 2
+            while True:
+                cand = out_path / f"{stem}_{slug}_{n:02d}.{EXT}"
+                if str(cand) not in used_targets and not cand.exists():
+                    target = cand
+                    break
+                n += 1
+    used_targets.add(str(target))
+    return target
+
+
 def _decode_data_url(data_url: str) -> bytes:
     if not isinstance(data_url, str) or "," not in data_url:
         raise ValueError("generator returned no image data URL")
@@ -352,16 +255,16 @@ def _generate_with_bridge(prompt: str, overlay_data_url: str | None, timeout_s: 
                           new_chat: bool = False, attach: bool = True,
                           cancel_event=None, proc_hook=None,
                           retries: int = 0, validate=None, model: str | None = None,
-                          skill: str | None = None) -> dict:
+                          skill: str | None = None, expect: int = 1) -> dict:
     """Call Surface's Banana bridge (server.banana_edit) without duplicating keys/config."""
     import server  # local repo module; lazy import avoids circular import at server startup
     server.load_dotenv()
     res = server.banana_edit(
         prompt, (overlay_data_url if attach else None), timeout=timeout_s,
         new_chat=new_chat, cancel_event=cancel_event, proc_hook=proc_hook,
-        retries=retries, validate=validate, model=model, skill=skill,
+        retries=retries, validate=validate, model=model, skill=skill, expect=expect,
     )
-    if not res or not res.get("image"):
+    if not res or not (res.get("images") or res.get("image")):
         raise RuntimeError("Banana bridge returned no image")
     return res
 
@@ -403,25 +306,6 @@ def _write_png(raw: bytes, target: Path) -> Image.Image:
     return img
 
 
-def _generate_color_mask(base_img: Image.Image, image_name: str, groups: list[dict],
-                         targets: list[dict],
-                         out_path: Path, stem: str, part_timeout: float, force: bool,
-                         cancel_event=None, proc_hook=None) -> tuple[dict, str]:
-    prompt = MASK_PROMPT
-    overlay = _overlay_data_url(base_img, groups, None)
-    res = _generate_with_bridge(prompt, overlay, part_timeout, new_chat=True, attach=True,
-                                cancel_event=cancel_event, proc_hook=proc_hook,
-                                retries=SPLIT_RETRIES, validate="image", model=MODEL_NAME,
-                                skill=SKILL_NAME)
-    raw = _decode_data_url(res["image"])
-    target = next_target(out_path, stem, "mask", EXT, force)
-    mimg = _write_png(raw, target)
-    info = analyze_colored_mask(mimg, groups, base_img.width, base_img.height)
-    mask = {"path": str(target), "width": mimg.width, "height": mimg.height, "prompt": prompt}
-    mask.update(info)
-    return mask, (res.get("mode") or "")
-
-
 def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                    extra_prompt: str = "", model=None, options=None,
                    dry_run: bool = False, force: bool = False,
@@ -429,18 +313,12 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                    cancel_event=None, proc_hook=None, phase: str = "all",
                    mask_bbox=None, consume: bool = False,
                    consume_reason: str = "", command: str | None = None) -> dict:
-    """Generate isolated concept images for marked parts via a colored mask.
+    """One-shot Slicer: one @af-slicer reply returns the colour mask and all parts.
 
-    New workflow: one fresh chat generates a flat COLORED SEGMENTATION MASK from
-    the marks/points; then each part is extracted in a follow-up directive in the
-    SAME chat, guided by the mask region and (when available) its mask bbox.
-    A new chat is created once per generation request; a failed part does not
-    start another chat.
-
-    phase: "all" (default) = mask + parts, "mask" = mask only, "parts" = parts
-           only (follow_up=True expects the mask already generated in the chat;
-           follow_up False/None generates a fresh mask in a new chat first).
-    mask_bbox: optional normalized [x0,y0,x1,y1] mask region for a single target.
+    The skill generates the colour mask first and then every part from it one by
+    one, one image per part, without `go on` / `next` follow-ups.  Requesting a
+    subset via `part_ids` narrows the overlay/legend to those groups, so a retry
+    or redo of one part is just another one-shot request.
     """
     phase = str(phase or "all").strip().lower()
     if phase not in ("all", "mask", "parts"):
@@ -495,25 +373,13 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             width, height = im.size
         parts = []
         used_targets: set[str] = set()
-        for idx, g in enumerate(groups):
+        for g in groups:
             label = effective_label(g)
             slug = slugify(label, fallback=slugify(g["id"], "part") or "part")
-            target = next_target(out_path, stem, slug, EXT, force)
-            if str(target) in used_targets:
-                target = next_target(out_path, stem, slug, EXT, False)
-                while str(target) in used_targets:
-                    n = 2
-                    while True:
-                        cand = out_path / f"{stem}_{slug}_{n:02d}.{EXT}"
-                        if str(cand) not in used_targets and not cand.exists():
-                            target = cand
-                            break
-                        n += 1
-            used_targets.add(str(target))
-            prompt = command if command else (GO_ON_PROMPT if idx == 0 else NEXT_PROMPT)
+            target = _part_target(out_path, stem, slug, used_targets, force)
             parts.append({
                 "id": g["id"], "label": label, "slug": slug, "color": g["color"],
-                "points": [list(pt) for pt in g["points"]], "prompt": prompt, "images": [],
+                "points": [list(pt) for pt in g["points"]], "prompt": "", "images": [],
                 "bbox": bbox_for_points(g["points"], width, height), "target": str(target),
             })
         base_result.update({
@@ -532,73 +398,78 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
     modes: set[str] = set()
     cancelled = False
     mask_result = None
-    use_existing_chat_mask = (follow_up is True)
 
-    # ---- mask generation (first request in a new chat) -------------------
-    if not use_existing_chat_mask or phase == "mask":
-        try:
-            mask_result, mode = _generate_color_mask(
-                base_img, image_path.name, groups, groups, out_path, stem, part_timeout, force,
-                cancel_event=cancel_event, proc_hook=proc_hook)
-            if mode:
-                modes.add(mode)
-        except Exception as e:  # noqa: BLE001
-            if _cancelled(cancel_event):
-                cancelled = True
-                errors.append("mask: cancelled")
-            else:
-                errors.append(f"mask: {type(e).__name__}: {e}")
-            base_result.update({"ok": False, "cancelled": cancelled, "parts": [],
-                                "errors": errors, "mask": mask_result,
-                                "cost": _cost_for(modes, cancelled)})
-            return base_result
-        coverage = float((mask_result or {}).get("coverage") or 0.0)
-        found_any = any(not r.get("missing") for r in ((mask_result or {}).get("parts") or {}).values())
-        if coverage < 0.002 or not found_any:
-            errors.append("color mask has no recognizable legend colors")
-            base_result.update({"ok": False, "cancelled": False, "parts": [], "errors": errors,
-                                "mask": mask_result, "cost": _cost_for(modes, False)})
-            return base_result
-        if phase == "mask":
-            base_result.update({"ok": True, "cancelled": False, "parts": [],
-                                "errors": [], "mask": mask_result,
-                                "cost": _cost_for(modes, False)})
-            return base_result
-
-    # ---- parts: follow-up directives in the same chat --------------------
-    used_targets = set()
-    for idx, g in enumerate(groups):
+    try:
+        res = _generate_with_bridge(
+            MASK_PROMPT, _overlay_data_url(base_img, groups, None), part_timeout,
+            new_chat=True, attach=True, cancel_event=cancel_event, proc_hook=proc_hook,
+            retries=SPLIT_RETRIES, validate="image", model=MODEL_NAME, skill=SKILL_NAME,
+            expect=1 + len(groups))
+    except Exception as e:  # noqa: BLE001
         if _cancelled(cancel_event):
             cancelled = True
-            break
+            errors.append("generation: cancelled")
+        else:
+            errors.append(f"generation: {type(e).__name__}: {e}")
+        base_result.update({"ok": False, "cancelled": cancelled, "parts": [],
+                            "errors": errors, "mask": mask_result,
+                            "cost": _cost_for(modes, cancelled)})
+        return base_result
+    if _cancelled(cancel_event):
+        cancelled = True
+        errors.append("generation: cancelled")
+        base_result.update({"ok": False, "cancelled": True, "parts": [],
+                            "errors": errors, "mask": mask_result,
+                            "cost": {"known": True, "credits": 0, "mode": "cancelled"}})
+        return base_result
+    if res.get("mode"):
+        modes.add(str(res.get("mode")))
+    data_urls = list(res.get("images") or ([res.get("image")] if res.get("image") else []))
+
+    decoded = []
+    for idx, data_url in enumerate(data_urls):
+        try:
+            raw = _decode_data_url(data_url)
+            im = Image.open(io.BytesIO(raw))
+            im.load()
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"image #{idx}: {type(e).__name__}: {e}")
+            continue
+        try:
+            info = analyze_colored_mask(im, groups, base_img.width, base_img.height)
+        except Exception as e:  # noqa: BLE001
+            errors.append(f"image #{idx}: mask analysis failed: {type(e).__name__}: {e}")
+            info = {"coverage": 0.0, "parts": {}}
+        found_any = any(not r.get("missing") for r in (info.get("parts") or {}).values())
+        score = float(info.get("coverage") or 0.0) if found_any else 0.0
+        decoded.append({"raw": raw, "img": im, "info": info, "score": score})
+
+    best = (decoded[0] if decoded and decoded[0]["score"] >= 0.002 else
+            max(decoded, key=lambda d: d["score"], default=None))
+    if best is None or best["score"] < 0.002:
+        errors.append("color mask has no recognizable legend colors")
+        base_result.update({"ok": False, "cancelled": False, "parts": [], "errors": errors,
+                            "mask": None, "cost": _cost_for(modes, False)})
+        return base_result
+
+    mask_target = next_target(out_path, stem, "mask", EXT, force)
+    mimg = _write_png(best["raw"], mask_target)
+    mask_result = {"path": str(mask_target), "width": mimg.width, "height": mimg.height,
+                   "prompt": MASK_PROMPT}
+    mask_result.update(best["info"])
+    if phase == "mask":
+        base_result.update({"ok": True, "cancelled": False, "parts": [], "errors": [],
+                            "mask": mask_result, "cost": _cost_for(modes, False)})
+        return base_result
+
+    part_entries = [d for d in decoded if d is not best]
+    used_targets = set()
+    for idx, g in enumerate(groups):
         label = effective_label(g)
         slug = slugify(label, fallback=slugify(g["id"], "part") or "part")
-        target = next_target(out_path, stem, slug, EXT, force)
-        if str(target) in used_targets:
-            target = next_target(out_path, stem, slug, EXT, False)
-            while str(target) in used_targets:
-                n = 2
-                while True:
-                    cand = out_path / f"{stem}_{slug}_{n:02d}.{EXT}"
-                    if str(cand) not in used_targets and not cand.exists():
-                        target = cand
-                        break
-                    n += 1
-        used_targets.add(str(target))
-        region = None
-        if mask_result:
-            region = (mask_result.get("parts") or {}).get(g["id"])
-        target_bbox = None
-        if region and region.get("bbox"):
-            target_bbox = region["bbox"]
-        elif mask_bbox is not None and len(groups) == 1:
-            try:
-                vals = [float(v) for v in mask_bbox]
-                if len(vals) == 4:
-                    target_bbox = vals
-            except (TypeError, ValueError):
-                target_bbox = None
-        cmd = command if command else (GO_ON_PROMPT if idx == 0 else NEXT_PROMPT)
+        target = _part_target(out_path, stem, slug, used_targets, force)
+        region = (mask_result.get("parts") or {}).get(g["id"])
+        target_bbox = region.get("bbox") if region else None
         if target_bbox:
             part_bbox = [int(round(target_bbox[0] * width)), int(round(target_bbox[1] * height)),
                          int(round(target_bbox[2] * width)), int(round(target_bbox[3] * height))]
@@ -606,70 +477,26 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             part_bbox = bbox_for_points(g["points"], width, height)
         part = {
             "id": g["id"], "label": label, "slug": slug, "color": g["color"],
-            "points": [list(pt) for pt in g["points"]],
-            "prompt": cmd, "images": [],
-            "bbox": part_bbox,
-            "mask_bbox": target_bbox,
-            "target": str(target),
+            "points": [list(pt) for pt in g["points"]], "prompt": "", "images": [],
+            "bbox": part_bbox, "mask_bbox": target_bbox, "target": str(target),
         }
-        if consume:
-            try:
-                _generate_with_bridge(cmd, None, part_timeout, new_chat=False, attach=False,
-                                      cancel_event=cancel_event, proc_hook=proc_hook,
-                                      retries=0, validate=None, model=MODEL_NAME, skill=SKILL_NAME)
-            except Exception as e:  # noqa: BLE001
-                if _cancelled(cancel_event):
-                    cancelled = True
-                    part["error"] = "Cancelled"
-                    errors.append(f"{g['id']} ({label}): cancelled")
-                    parts.append(part)
-                    break
-                # Even a failed consume attempt advances the chat; report the caller's reason.
-                _ = e
-            msg = consume_reason or f"{g['id']} ({label}): color {g['color']} was not found in the generated color mask"
-            errors.append(msg)
-            part["error"] = msg
-            part["images"] = []
-            parts.append(part)
-            continue
+        entry = part_entries[idx] if idx < len(part_entries) else None
         if region and region.get("missing"):
-            try:
-                _generate_with_bridge(cmd, None, part_timeout, new_chat=False, attach=False,
-                                      cancel_event=cancel_event, proc_hook=proc_hook,
-                                      retries=0, validate=None, model=MODEL_NAME, skill=SKILL_NAME)
-            except Exception:  # noqa: BLE001
-                pass
             msg = f"{g['id']} ({label}): color {g['color']} was not found in the generated color mask"
-            errors.append(msg)
             part["error"] = msg
-            part["images"] = []
-            parts.append(part)
-            continue
-        try:
-            res = _generate_with_bridge(cmd, None, part_timeout, new_chat=False, attach=False,
-                                        cancel_event=cancel_event, proc_hook=proc_hook,
-                                        retries=SPLIT_RETRIES, validate="image", model=MODEL_NAME,
-                                        skill=SKILL_NAME)
-            raw = _decode_data_url(res["image"])
-            _write_png(raw, target)
-            part["images"] = [str(target)]
-            part["mode"] = res.get("mode") or ""
-            if part["mode"]:
-                modes.add(part["mode"])
-        except Exception as e:  # noqa: BLE001
-            if _cancelled(cancel_event):
-                cancelled = True
-                part["error"] = "Cancelled"
-                part["images"] = []
-                errors.append(f"{g['id']} ({label}): cancelled")
-                parts.append(part)
-                break
-            msg = f"{g['id']} ({label}): {type(e).__name__}: {e}"
             errors.append(msg)
-            part["error"] = str(e)[:1000]
-            part["images"] = []
-            parts.append(part)
-            continue
+        elif entry is None:
+            msg = f"{g['id']} ({label}): no image generated for this part"
+            part["error"] = msg
+            errors.append(msg)
+        else:
+            try:
+                _write_png(entry["raw"], target)
+                part["images"] = [str(target)]
+            except Exception as e:  # noqa: BLE001
+                msg = f"{g['id']} ({label}): {type(e).__name__}: {e}"
+                part["error"] = str(e)[:1000]
+                errors.append(msg)
         parts.append(part)
     base_result.update({
         "ok": (not errors) and (not cancelled), "cancelled": cancelled,

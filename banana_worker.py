@@ -98,8 +98,9 @@ def main() -> int:
         validate = req.get("validate") or None
         model = req.get("model") or None
         skill = req.get("skill") or None
+        expect = max(1, int(req.get("expect") or 1))
         res = asyncio.run(gemini.generate(
-            req["prompt"], refs=refs, name="banana", new_chat=new_chat, expect=1,
+            req["prompt"], refs=refs, name="banana", new_chat=new_chat, expect=expect,
             timeout_ms=(int(timeout_ms) if timeout_ms else None),
             retries=retries, validate=validate, model=model, skill=skill,
         ))
@@ -107,13 +108,17 @@ def main() -> int:
         if not images:
             text = (res.get("text") or "").strip()[:600]
             raise RuntimeError("Gemini returned no image" + (": " + text if text else ""))
-        p = Path(images[0]["path"])
-        raw = p.read_bytes()
-        suffix = p.suffix.lower()
-        mime = "image/png" if suffix == ".png" else "image/jpeg" if suffix in (".jpg", ".jpeg") else "image/webp" if suffix == ".webp" else "image/png"
+        data_urls = []
+        for item in images:
+            p = Path(item["path"])
+            raw = p.read_bytes()
+            suffix = p.suffix.lower()
+            mime = "image/png" if suffix == ".png" else "image/jpeg" if suffix in (".jpg", ".jpeg") else "image/webp" if suffix == ".webp" else "image/png"
+            data_urls.append(f"data:{mime};base64," + base64.b64encode(raw).decode("ascii"))
         result = {
             "ok": True,
-            "image": f"data:{mime};base64," + base64.b64encode(raw).decode("ascii"),
+            "image": data_urls[0],
+            "images": data_urls,
             "text": (res.get("text") or "")[:2000],
             "mode": "assetforge",
         }

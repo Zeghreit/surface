@@ -2739,14 +2739,8 @@ async function fetchSplit(dryRun, opts = {}) {
     force: !!els.splitForce.checked,
     want_data: !dryRun
   };
-  if (opts.phase) payload.phase = opts.phase;
   if (opts.partIds && opts.partIds.length) payload.part_ids = opts.partIds;
   if (opts.taskId) payload.task_id = opts.taskId;
-  if (opts.followUp !== undefined) payload.follow_up = !!opts.followUp;
-  if (opts.maskBbox && opts.maskBbox.length === 4) payload.mask_bbox = opts.maskBbox;
-  if (opts.consume) payload.consume = true;
-  if (opts.consumeReason) payload.consume_reason = String(opts.consumeReason);
-  if (opts.command) payload.command = String(opts.command);
   const res = await fetch(bridgeUrl('api/split_by_masks'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -2858,13 +2852,17 @@ function renderSplitPlan(data) {
     else if (p.error) bits.push('ERROR: ' + p.error);
     if (p.images && p.images.length) bits.push('saved: ' + p.images.join(', '));
     meta.textContent = bits.join(' · ');
-    const details = document.createElement('details');
-    const summary = document.createElement('summary');
-    summary.textContent = 'Prompt';
-    const pre = document.createElement('pre');
-    pre.textContent = p.prompt || '';
-    details.append(summary, pre);
-    info.append(name, meta, details);
+    if (p.prompt) {
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Prompt';
+      const pre = document.createElement('pre');
+      pre.textContent = p.prompt || '';
+      details.append(summary, pre);
+      info.append(name, meta, details);
+    } else {
+      info.append(name, meta);
+    }
     item.append(chip, info);
     const hasImages = !!(p.images && p.images.length);
     const failed = p._status === 'error' || (!!p._error && !hasImages);
@@ -2874,7 +2872,7 @@ function renderSplitPlan(data) {
       redo.className = 'btn tiny split-redo';
       redo.dataset.partId = p.id;
       redo.textContent = 'Redo';
-      redo.title = 'Regenerate this part in a new chat (using a fresh color mask)';
+      redo.title = 'Regenerate this part in a new chat (mask + this part only)';
       redo.disabled = splitBusy;
       redo.addEventListener('click', (ev) => {
         ev.preventDefault();
@@ -3031,10 +3029,23 @@ async function runSplitParts(pending, opts = {}) {
       prev.set(p.id, {
         images: [...(p.images || [])],
         images_data: p.images_data ? [...p.images_data] : undefined,
-        target: p.target, bbox: p.bbox, prompt: p.prompt,
+        target: p.target, bbox: p.bbox,
       });
     }
   }
+  const keepMaskFields = (part, got) => {
+    const keep = {
+      mask_bbox: part.mask_bbox, mask_pixels: part.mask_pixels,
+      mask_ratio: part.mask_ratio, mask_missing: part.mask_missing,
+    };
+    Object.assign(part, got, keep);
+  };
+  const restoreOld = (part, old) => {
+    part.images = [...(old.images || [])];
+    part.images_data = old.images_data;
+    part.target = old.target;
+    if (old.bbox) part.bbox = old.bbox;
+  };
   els.splitGenerate.disabled = true;
   els.splitRefresh.disabled = true;
   els.splitCancel.disabled = false;
@@ -3044,222 +3055,106 @@ async function runSplitParts(pending, opts = {}) {
   const totalParts = data.parts.length;
   let redoError = '';
   try {
-    // ---- phase 1: color mask in a fresh chat (one new chat per request) ----
     data.mask = null;
     data.maskStatus = 'generating';
     data.maskError = '';
     data.errors = [];
     for (const p of pending) { p._status = 'pending'; p._error = ''; }
     renderSplitPlan(data);
-    startSplitTimer('Generating color mask in a new chat — Gemini may take 1–4 min');
-    let maskRes = null;
-    let maskFailure = '';
+    startSplitTimer('Generating color mask and all parts in a new chat — Gemini may take several minutes');
+    let res = null;
+    let requestError = '';
     try {
-      maskRes = await fetchSplit(false, {
-        phase: 'mask', taskId, partIds: pending.map((p) => p.id), signal: splitAbort.signal
+      res = await fetchSplit(false, {
+        taskId,
+        partIds: pending.map((p) => p.id),
+        signal: splitAbort.signal
       });
-      if (maskRes && maskRes.cancelled) maskFailure = 'Cancelled';
-      else if (!maskRes || !maskRes.ok || !maskRes.mask) {
-        maskFailure = ((maskRes && maskRes.errors) || []).join(' | ') || 'Color mask generation failed';
-      } else {
-        data.mask = maskRes.mask;
-      }
     } catch (err) {
-      if (splitCancelRequested || (err && err.name === 'AbortError')) maskFailure = 'Cancelled';
-      else maskFailure = err && err.message ? err.message : String(err);
+      if (splitCancelRequested || (err && err.name === 'AbortError')) splitCancelRequested = true;
+      else requestError = err && err.message ? err.message : String(err);
     } finally {
       stopSplitTimer();
     }
-    if (data.mask && !maskFailure) data.maskStatus = 'done';
-    if (data.mask && data.mask.parts) {
-      for (const p of data.parts) {
-        const reg = data.mask.parts[p.id];
-        if (!reg) continue;
-        p.mask_bbox = reg.bbox || null;
-        p.mask_pixels = reg.pixels;
-        p.mask_ratio = reg.ratio;
-        p.mask_missing = !!reg.missing;
-        if (reg.bbox_pixels) p.bbox = reg.bbox_pixels;
-      }
-    }
-    if (maskFailure === 'Cancelled') {
-      splitCancelRequested = true;
-      data.maskStatus = 'error';
+    if (splitCancelRequested) {
+      data.maskStatus = data.mask ? 'done' : 'error';
       data.maskError = 'Cancelled';
-      renderSplitPlan(data);
-    } else if (maskFailure) {
-      data.maskStatus = 'error';
-      data.maskError = maskFailure;
-      let partialRedoFail = '';
-      for (const p of pending) {
-        const old = opts.redo ? prev.get(p.id) : null;
+      for (const part of pending) {
+        const old = opts.redo ? prev.get(part.id) : null;
         if (old && old.images && old.images.length) {
-          p.images = old.images;
-          p.images_data = old.images_data;
-          p.target = old.target;
-          if (old.bbox) p.bbox = old.bbox;
-          p._status = 'done';
-          p._error = 'Redo failed: ' + maskFailure;
-          partialRedoFail = p._error;
+          restoreOld(part, old);
+          part._status = 'done';
+          part._error = '';
         } else {
-          p._status = 'error';
-          p._error = 'Color mask failed: ' + maskFailure;
+          part._status = 'cancelled';
+          part._error = 'Cancelled';
+        }
+      }
+      data.errors = data.parts.filter((p) => p._status === 'error').map((p) => `${p.label}: ${p._error || 'error'}`);
+      renderSplitPlan(data);
+    } else if (requestError) {
+      data.maskStatus = 'error';
+      data.maskError = requestError;
+      let partialRedoFail = '';
+      for (const part of pending) {
+        const old = opts.redo ? prev.get(part.id) : null;
+        if (old && old.images && old.images.length) {
+          restoreOld(part, old);
+          part._status = 'done';
+          part._error = 'Redo failed: ' + requestError;
+          partialRedoFail = part._error;
+        } else {
+          part._status = 'error';
+          part._error = 'Generation failed: ' + requestError;
         }
       }
       if (partialRedoFail) redoError = partialRedoFail;
       data.errors = data.parts.filter((p) => p._status === 'error').map((p) => `${p.label}: ${p._error || 'error'}`);
       renderSplitPlan(data);
-    } else {
-      // ---- phase 2: parts as follow-ups in the SAME chat ----
-      for (let i = 0; i < pending.length; i++) {
-        if (splitCancelRequested) break;
-        const part = pending[i];
+    } else if (res) {
+      data.mask = res.mask || null;
+      data.maskStatus = res.mask ? 'done' : 'error';
+      data.maskError = res.mask ? '' : ((res.errors || []).join(' | ') || 'Color mask generation failed');
+      if (res.out_dir) data.out_dir = res.out_dir;
+      if (data.mask && data.mask.parts) {
+        for (const p of data.parts) {
+          const reg = data.mask.parts[p.id];
+          if (!reg) continue;
+          p.mask_bbox = reg.bbox || null;
+          p.mask_pixels = reg.pixels;
+          p.mask_ratio = reg.ratio;
+          p.mask_missing = !!reg.missing;
+          if (reg.bbox_pixels) p.bbox = reg.bbox_pixels;
+        }
+      }
+      const gotById = new Map((res.parts || []).map((g) => [g.id, g]));
+      for (const part of pending) {
         const old = opts.redo ? prev.get(part.id) : null;
         const hadImages = !!(old && old.images && old.images.length);
-        const partCommand = i === 0 ? 'go on' : 'next';
-        if (part.mask_missing) {
-          const msg = `Color ${part.color} was not found in the generated color mask`;
-          part._status = 'generating';
+        const got = gotById.get(part.id);
+        if (got && got.images && got.images.length) {
+          keepMaskFields(part, got);
+          part._status = 'done';
           part._error = '';
-          renderSplitPlan(data);
-          try {
-            const res = await fetchSplit(false, {
-              partIds: [part.id], taskId, followUp: true, consume: true, consumeReason: msg,
-              command: partCommand,
-              signal: splitAbort.signal
-            });
-            if (res && res.cancelled) splitCancelRequested = true;
-          } catch (err) {
-            if (splitCancelRequested || (err && err.name === 'AbortError')) {
-              splitCancelRequested = true;
-            }
-          }
-          if (splitCancelRequested) {
-            if (hadImages) {
-              part.images = old.images;
-              part.images_data = old.images_data;
-              part.target = old.target;
-              if (old.bbox) part.bbox = old.bbox;
-              part._status = 'done';
-              part._error = '';
-            } else {
-              part._status = 'cancelled';
-              part._error = 'Cancelled';
-            }
-            break;
-          }
+          if (!hadImages) doneCount++;
+          if (hadImages && redoError) redoError = '';
+        } else {
+          const msg = (got && got.error) || (res.errors || []).join(' | ') || 'Generation failed';
           if (hadImages) {
-            part.images = old.images;
-            part.images_data = old.images_data;
-            part.target = old.target;
-            if (old.bbox) part.bbox = old.bbox;
+            restoreOld(part, old);
             part._status = 'done';
             part._error = 'Redo failed: ' + msg;
             redoError = part._error;
           } else {
+            part.images = [];
+            part.images_data = undefined;
             part._status = 'error';
             part._error = msg;
           }
-          data.errors = data.parts.filter((p) => p._status === 'error').map((p) => `${p.label}: ${p._error || 'error'}`);
-          renderSplitPlan(data);
-          continue;
         }
-        part._status = 'generating';
-        part._error = '';
-        renderSplitPlan(data);
-        const overall = data.parts.indexOf(part) + 1;
-        startSplitTimer(`Generating part ${overall}/${totalParts}: ${part.label} — Gemini may take 1–4 min per part in the same chat`);
-        let res = null;
-        try {
-          res = await fetchSplit(false, {
-            partIds: [part.id], taskId, followUp: true,
-            command: partCommand, maskBbox: part.mask_bbox || undefined, signal: splitAbort.signal
-          });
-          if (res && res.cancelled) {
-            if (hadImages) {
-              part.images = old.images;
-              part.images_data = old.images_data;
-              part.target = old.target;
-              if (old.bbox) part.bbox = old.bbox;
-              part._status = 'done';
-              part._error = '';
-            } else {
-              part._status = 'cancelled';
-              part._error = 'Cancelled';
-            }
-            break;
-          }
-          const got = (res.parts || [])[0];
-          if (got) {
-            const status = (got.images && got.images.length) ? 'done' : 'error';
-            if (status === 'error' && hadImages) {
-              part.images = old.images;
-              part.images_data = old.images_data;
-              part.target = old.target;
-              if (old.bbox) part.bbox = old.bbox;
-              part._status = 'done';
-              part._error = 'Redo failed: ' + (got.error || (res.errors || []).join(' | ') || 'Generation failed');
-              redoError = part._error;
-            } else {
-              const keepMask = {
-                mask_bbox: part.mask_bbox, mask_pixels: part.mask_pixels,
-                mask_ratio: part.mask_ratio, mask_missing: part.mask_missing
-              };
-              Object.assign(part, got, keepMask);
-              part._status = status;
-              part._error = got.error || (res.errors || []).join(' | ') || (status === 'error' ? 'Generation failed' : '');
-              if (status === 'done') {
-                if (!hadImages) doneCount++;
-                if (hadImages && redoError) redoError = '';
-              }
-            }
-          } else if (hadImages) {
-            part.images = old.images;
-            part.images_data = old.images_data;
-            part.target = old.target;
-            if (old.bbox) part.bbox = old.bbox;
-            part._status = 'done';
-            part._error = 'Redo failed: ' + ((res.errors || ['No part returned']).join(' | '));
-            redoError = part._error;
-          } else {
-            part._status = 'error';
-            part._error = (res.errors || ['No part returned']).join(' | ');
-          }
-          if (res.out_dir) data.out_dir = res.out_dir;
-        } catch (err) {
-          if (splitCancelRequested || (err && err.name === 'AbortError')) {
-            if (hadImages) {
-              part.images = old.images;
-              part.images_data = old.images_data;
-              part.target = old.target;
-              if (old.bbox) part.bbox = old.bbox;
-              part._status = 'done';
-              part._error = '';
-            } else {
-              part._status = 'cancelled';
-              part._error = 'Cancelled';
-            }
-            break;
-          }
-          const msg = err && err.message ? err.message : String(err);
-          if (hadImages) {
-            part.images = old.images;
-            part.images_data = old.images_data;
-            part.target = old.target;
-            if (old.bbox) part.bbox = old.bbox;
-            part._status = 'done';
-            part._error = 'Redo failed: ' + msg;
-            redoError = part._error;
-          } else {
-            part._status = 'error';
-            part._error = msg;
-          }
-        } finally {
-          stopSplitTimer();
-        }
-        data.errors = data.parts.filter((p) => p._status === 'error').map((p) => `${p.label}: ${p._error || 'error'}`);
-        renderSplitPlan(data);
       }
+      data.errors = data.parts.filter((p) => p._status === 'error').map((p) => `${p.label}: ${p._error || 'error'}`);
+      renderSplitPlan(data);
     }
     const failed = data.parts.filter((p) => !(p.images && p.images.length)).length;
     if (splitCancelRequested) {

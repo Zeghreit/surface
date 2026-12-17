@@ -185,7 +185,9 @@ def _mock_png(w: int = 256, h: int = 256) -> bytes:
             + chunk(b"IEND", b""))
 
 
-def mock_edit(prompt: str, has_image: bool) -> tuple[str, str]:
+def mock_edit(prompt: str, has_image: bool, expect: int = 1) -> tuple[list[str], str]:
+    expect = max(1, int(expect or 1))
+    images: list[str] = []
     if ("COLORED SEGMENTATION MASK" in prompt.upper()
             or "MAKE COLOR MASK OF PARTS MARKED BY DOTS" in prompt.upper()):
         try:
@@ -214,11 +216,17 @@ def mock_edit(prompt: str, has_image: bool) -> tuple[str, str]:
                     draw.rectangle([int(x0 + i * step), y0, int(x0 + (i + 1) * step) - 1, y1], fill=c)
             buf = BytesIO()
             im.save(buf, format="PNG")
-            return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"), "mock color mask"
+            images.append("data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii"))
+            png = _mock_png()
+            for _ in range(max(0, expect - 1)):
+                images.append("data:image/png;base64," + base64.b64encode(png).decode("ascii"))
+            return images, "mock color mask"
         except Exception:
             pass
     png = _mock_png()
-    return "data:image/png;base64," + base64.b64encode(png).decode("ascii"), f"mock edit: {prompt[:120]}"
+    for _ in range(expect):
+        images.append("data:image/png;base64," + base64.b64encode(png).decode("ascii"))
+    return images, f"mock edit: {prompt[:120]}"
 
 
 SPLIT_CANCELS: dict[str, dict] = {}
@@ -278,7 +286,7 @@ def _split_cancel(task_id: str) -> dict:
 def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: float = 600.0,
                     new_chat: bool = False, cancel_event=None, proc_hook=None,
                     retries: int = 0, validate=None, model: str | None = None,
-                    skill: str | None = None) -> tuple[str, str]:
+                    skill: str | None = None, expect: int = 1) -> tuple[list[str], str]:
     worker = ROOT / "banana_worker.py"
     python = worker_python(af)
     if python is None:
@@ -303,6 +311,7 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: 
             "validate": validate if isinstance(validate, str) else ("image" if validate else ""),
             "model": str(model or ""),
             "skill": str(skill or ""),
+            "expect": max(1, int(expect or 1)),
         }), encoding="utf-8")
         env = os.environ.copy()
         site = af / ".venv" / "Lib" / "site-packages"
@@ -353,7 +362,10 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: 
         res = json.loads(out_json.read_text(encoding="utf-8"))
         if not res.get("ok"):
             raise RuntimeError(res.get("error") or "AssetForge bridge returned an error")
-        return res["image"], res.get("text") or ""
+        images = res.get("images") or ([res["image"]] if res.get("image") else [])
+        if not images:
+            raise RuntimeError("AssetForge bridge returned no image")
+        return list(images), res.get("text") or ""
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -403,23 +415,25 @@ def gemini_api_edit(prompt: str, image_data_url: str | None, timeout: float | No
 def banana_edit(prompt: str, image_data_url: str | None = None, timeout: float | None = None,
                 new_chat: bool = False, cancel_event=None, proc_hook=None,
                 retries: int = 0, validate=None, model: str | None = None,
-                skill: str | None = None) -> dict:
+                skill: str | None = None, expect: int = 1) -> dict:
     mode, af = resolve_mode()
     if mode == "mock":
-        image, text = mock_edit(prompt, bool(image_data_url))
+        images, text = mock_edit(prompt, bool(image_data_url), expect)
     elif mode == "assetforge":
         assert af is not None
-        image, text = assetforge_edit(
+        images, text = assetforge_edit(
             prompt, image_data_url, af,
             timeout=(timeout if timeout is not None else 600.0),
             new_chat=new_chat, cancel_event=cancel_event, proc_hook=proc_hook,
-            retries=retries, validate=validate, model=model, skill=skill,
+            retries=retries, validate=validate, model=model, skill=skill, expect=expect,
         )
     elif mode == "gemini-api":
         image, text = gemini_api_edit(prompt, image_data_url, timeout=timeout)
+        images = [image]
     else:
         raise RuntimeError("No Banana bridge is ready — " + banana_health().get("detail", ""))
-    return {"ok": True, "image": image, "text": text, "mode": mode, "model": gemini_model() if mode == "gemini-api" else ""}
+    return {"ok": True, "image": images[0], "images": list(images), "text": text,
+            "mode": mode, "model": gemini_model() if mode == "gemini-api" else ""}
 
 
 def resolve_image_path(image: str, base_dir: str | Path | None = None) -> Path:

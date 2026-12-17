@@ -99,18 +99,13 @@ def main() -> int:
         targets = [Path(p["target"]).name for p in dry["parts"]]
         check("dry_run: deterministic target names",
               targets == ["concept_head_01.png", "concept_pavel_01.png", "concept_ff4dd8_01.png"], str(targets))
-        check("dry_run: Slicer protocol — 'Make color mask...', then 'go on' / 'next'",
+        check("dry_run: one-shot Slicer protocol — no go on/next follow-up prompts",
               dry["mask_prompt"] == "Make color mask of parts marked by dots." and
-              [p["prompt"] for p in dry["parts"]] == ["go on", "next", "next"] and
+              all(p["prompt"] == "" for p in dry["parts"]) and
               all(p["images"] == [] and len(p["bbox"]) == 4 for p in dry["parts"]))
-        check("prompt: skill protocol keeps commands minimal; long rules live in @af-slicer skill",
+        check("prompt: skill protocol sends only the mask prompt; parts come in the same reply",
               dry["mask_prompt"] == "Make color mask of parts marked by dots." and
-              [p["prompt"] for p in dry["parts"]] == ["go on", "next", "next"] and
-              not any("LEGEND" in p["prompt"] or "TARGET PART" in p["prompt"] or "DO NOT" in p["prompt"]
-                      for p in dry["parts"]))
-        check("prompt: exact mask prompt; detailed rules are in the @af-slicer skill",
-              dry["mask_prompt"] == "Make color mask of parts marked by dots." and
-              [p["prompt"] for p in dry["parts"]] == ["go on", "next", "next"])
+              all(p["prompt"] == "" for p in dry["parts"]))
         check("dry_run: cost known 0 credits (dry_run)", dry["cost"]["known"] is True and dry["cost"]["credits"] == 0 and dry["cost"]["mode"] == "dry_run")
 
         # overlay reference
@@ -136,80 +131,31 @@ def main() -> int:
         check("generate: metadata has points/bbox/images/target",
               all(p["points"] and p["bbox"] and p["target"] == p["images"][0] for p in gen["parts"]))
 
-        # multi-turn directives: one fresh chat + reference upload, then text-only next-part prompts
+        # one-shot turn: one fresh chat + reference upload, all images in one reply
         calls = []
         orig_spy = split_by_masks._generate_with_bridge
         def bridge_spy(prompt, overlay, timeout_s=None, **kwargs):
             calls.append({"prompt": prompt, "has_overlay": overlay is not None,
                           "new_chat": kwargs.get("new_chat"), "attach": kwargs.get("attach"),
                           "retries": kwargs.get("retries"), "validate": kwargs.get("validate"),
-                          "model": kwargs.get("model"), "skill": kwargs.get("skill")})
+                          "model": kwargs.get("model"), "skill": kwargs.get("skill"),
+                          "expect": kwargs.get("expect")})
             return orig_spy(prompt, overlay, timeout_s, **kwargs)
         split_by_masks._generate_with_bridge = bridge_spy
         try:
             mt = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "multi")
         finally:
             split_by_masks._generate_with_bridge = orig_spy
-        check("multi-turn: first message opens a fresh chat, uploads dots once, sends the exact Slicer mask prompt",
-              mt["ok"] and mt.get("mask") and Path(mt["mask"]["path"]).exists() and len(calls) == 4 and
+        check("one-shot: one message opens a fresh chat, uploads dots once, asks for mask + all parts",
+              mt["ok"] and mt.get("mask") and Path(mt["mask"]["path"]).exists() and len(calls) == 1 and
               calls[0]["new_chat"] is True and calls[0]["attach"] is True and
               calls[0]["has_overlay"] is True and
-              calls[0]["prompt"] == "Make color mask of parts marked by dots.",
-              str([(c["new_chat"], c["attach"], c["prompt"][:32]) for c in calls]))
-        check("multi-turn: first part is 'go on', following parts are 'next', all in the same chat",
-              all(c["new_chat"] is False and c["attach"] is False and c["has_overlay"] is False and
-                  c["prompt"] == ("go on" if i == 0 else "next") for i, c in enumerate(calls[1:])),
-              str([(c["new_chat"], c["attach"], c["prompt"][:40]) for c in calls[1:]]))
-        check("skill/model/retry policy: every turn mentions @af-slicer, Neon, 3 retries + image check",
+              calls[0]["prompt"] == "Make color mask of parts marked by dots." and
+              calls[0]["expect"] == 4,
+              str([(c["new_chat"], c["attach"], c["prompt"][:32], c["expect"]) for c in calls]))
+        check("skill/model/retry policy: @af-slicer, Neon, 3 retries, image check, all images expected",
               all(c["retries"] == 3 and c["validate"] == "image" and c["model"] == "Neon" and
                   c["skill"] == "af-slicer" for c in calls), str(calls))
-
-        # explicit mask phase + mask-guided follow-up (used by the Surface UI per-part loop)
-        mask_only = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "mask_phase", phase="mask")
-        mask_files = sorted(p.name for p in (tmp / "mask_phase").glob("*.png")) if (tmp / "mask_phase").exists() else []
-        check("mask phase: writes only the color mask and reports regions per group",
-              mask_only["ok"] and mask_only["mask"] and Path(mask_only["mask"]["path"]).exists() and
-              mask_only["parts"] == [] and mask_files == ["concept_mask_01.png"] and
-              all(not r["missing"] and r["bbox"] for r in mask_only["mask"]["parts"].values()),
-              json.dumps({"files": mask_files, "mask": mask_only.get("mask")}))
-        follow_calls = []
-        orig_follow = split_by_masks._generate_with_bridge
-        def follow_spy(prompt, overlay, timeout_s=None, **kwargs):
-            follow_calls.append({"prompt": prompt, "has_overlay": overlay is not None,
-                                 "new_chat": kwargs.get("new_chat"), "attach": kwargs.get("attach"),
-                                 "skill": kwargs.get("skill")})
-            return orig_follow(prompt, overlay, timeout_s, **kwargs)
-        split_by_masks._generate_with_bridge = follow_spy
-        try:
-            follow = split_by_masks.split_by_masks(
-                image, marks=marks_path, out_dir=tmp / "mask_phase", phase="parts", follow_up=True,
-                part_ids=["g2"], mask_bbox=mask_only["mask"]["parts"]["g2"]["bbox"])
-        finally:
-            split_by_masks._generate_with_bridge = orig_follow
-        check("parts phase: sends 'go on' as a text-only @af-slicer follow-up in the same chat",
-              follow["ok"] and len(follow_calls) == 1 and follow_calls[0]["new_chat"] is False and
-              follow_calls[0]["attach"] is False and follow_calls[0]["has_overlay"] is False and
-              follow_calls[0]["prompt"] == "go on" and follow_calls[0]["skill"] == "af-slicer",
-              str(follow_calls[0]["prompt"][:400]))
-        consume_calls = []
-        orig_consume = split_by_masks._generate_with_bridge
-        def consume_spy(prompt, overlay, timeout_s=None, **kwargs):
-            consume_calls.append({"prompt": prompt, "has_overlay": overlay is not None, **kwargs})
-            return orig_consume(prompt, overlay, timeout_s, **kwargs)
-        split_by_masks._generate_with_bridge = consume_spy
-        try:
-            consumed = split_by_masks.split_by_masks(
-                image, marks=marks_path, out_dir=tmp / "mask_phase", phase="parts", follow_up=True,
-                part_ids=["g2"], consume=True, consume_reason="Color #00e5ff was not found in the mask")
-        finally:
-            split_by_masks._generate_with_bridge = orig_consume
-        check("consume: still sends one 'go on' to keep the chat order, marks the part error and stores no image",
-              len(consume_calls) == 1 and consume_calls[0]["prompt"] == "go on" and
-              consume_calls[0]["new_chat"] is False and consume_calls[0]["retries"] == 0 and
-              consume_calls[0]["model"] == "Neon" and
-              consume_calls[0]["skill"] == "af-slicer" and
-              consumed["ok"] is False and consumed["parts"][0]["images"] == [] and
-              "not found in the mask" in consumed["parts"][0]["error"], json.dumps(consumed.get("parts")))
 
         # collision handling (no overwrite without force)
         hashes = {f.name: sha(f) for f in files}
@@ -233,16 +179,14 @@ def main() -> int:
               Image.open(out / "concept_head_01.png").size == Image.open(out / "concept_pavel_01.png").size and
               (out / "concept_head_01.png").read_bytes() != b"SENTINEL", str(forced_names))
 
-        # partial failure keeps successful parts
+        # short reply: fewer images than parts -> missing parts are reported, no follow-up prompts
+        mock_urls, _ = surface_server.mock_edit(
+            "Make color mask of parts marked by dots.", True, 4)
+        mask_url, part_url = mock_urls[0], mock_urls[1]
         orig = split_by_masks._generate_with_bridge
-        flaky_state = {"parts": 0}
-        def flaky(prompt, overlay, timeout_s=None, **kwargs):
-            if prompt in ("go on", "next"):
-                flaky_state["parts"] += 1
-                if flaky_state["parts"] == 2:
-                    raise RuntimeError("simulated generator failure")
-            return orig(prompt, overlay, timeout_s, **kwargs)
-        split_by_masks._generate_with_bridge = flaky
+        def short_bridge(prompt, overlay, timeout_s=None, **kwargs):
+            return {"ok": True, "images": [mask_url, part_url], "image": mask_url, "mode": "mock"}
+        split_by_masks._generate_with_bridge = short_bridge
         try:
             partial = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "partial")
         finally:
@@ -250,12 +194,11 @@ def main() -> int:
         p_head = partial["parts"][0]
         p_bad = partial["parts"][1]
         p_other = partial["parts"][2]
-        check("partial failure: one part error does not lose other results",
-              partial["ok"] is False and len(partial["errors"]) == 1 and len(p_head["images"]) == 1 and
-              p_bad["images"] == [] and "simulated generator failure" in p_bad["error"] and len(p_other["images"]) == 1,
+        check("short reply: first part saved, missing parts reported, no follow-up prompts",
+              partial["ok"] is False and len(partial["errors"]) == 2 and len(p_head["images"]) == 1 and
+              p_bad["images"] == [] and "no image generated" in p_bad["error"] and
+              p_other["images"] == [] and "no image generated" in p_other["error"],
               json.dumps(partial["errors"]))
-        check("partial failure: queue continues with the next command after a failed part",
-              flaky_state["parts"] == 3, str(flaky_state))
 
         # empty marks
         empty = split_by_masks.split_by_masks(image, marks={"version": 1, "groups": []}, dry_run=True)
@@ -268,7 +211,7 @@ def main() -> int:
         check("part_ids: dry_run returns only the selected part, legend keeps all",
               one_dry["ok"] and len(one_dry["parts"]) == 1 and p_one.get("label") == "Павел" and
               one_dry.get("mask_prompt") == "Make color mask of parts marked by dots." and
-              p_one.get("prompt") == "go on" and
+              p_one.get("prompt") == "" and
               one_dry["part_timeout_s"] == 60.0)
         one_gen = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=tmp / "one",
                                                 part_ids=["g2"], timeout_s=60)
@@ -305,8 +248,6 @@ def main() -> int:
         cancelled_calls = []
         orig_cancel = split_by_masks._generate_with_bridge
         def cancel_first(prompt, overlay, timeout_s=None, **kwargs):
-            if prompt == "Make color mask of parts marked by dots.":
-                return orig_cancel(prompt, overlay, timeout_s, **kwargs)
             cancelled_calls.append(1)
             ev.set()
             raise RuntimeError("Generation cancelled")
@@ -315,10 +256,9 @@ def main() -> int:
             mid_cancel = split_by_masks.split_by_masks(image, marks=marks_path, out_dir=cancel_dir, cancel_event=ev)
         finally:
             split_by_masks._generate_with_bridge = orig_cancel
-        check("cancel: mid-run cancellation stops after the killed part, no next prompts",
+        check("cancel: mid-run cancellation stops the one-shot generation, no images saved",
               mid_cancel["cancelled"] is True and mid_cancel["ok"] is False and len(cancelled_calls) == 1 and
-              len(mid_cancel["parts"]) == 1 and mid_cancel["parts"][0].get("error") == "Cancelled" and
-              not any(p for p in cancel_dir.glob("*.png") if "_mask_" not in p.name),
+              mid_cancel["parts"] == [] and not list(cancel_dir.glob("*.png")),
               json.dumps({k: mid_cancel.get(k) for k in ("cancelled", "ok", "errors")}))
         proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
         entry = surface_server._split_cancel_register("test-cancel-task")
