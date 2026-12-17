@@ -286,7 +286,8 @@ def _split_cancel(task_id: str) -> dict:
 def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: float = 600.0,
                     new_chat: bool = False, cancel_event=None, proc_hook=None,
                     retries: int = 0, validate=None, model: str | None = None,
-                    skill: str | None = None, expect: int = 1) -> tuple[list[str], str]:
+                    skill: str | None = None, expect: int = 1,
+                    fetch_url: str | None = None) -> tuple[list[str], str, str]:
     worker = ROOT / "banana_worker.py"
     python = worker_python(af)
     if python is None:
@@ -312,6 +313,7 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: 
             "model": str(model or ""),
             "skill": str(skill or ""),
             "expect": max(1, int(expect or 1)),
+            "fetch_url": str(fetch_url or ""),
         }), encoding="utf-8")
         env = os.environ.copy()
         site = af / ".venv" / "Lib" / "site-packages"
@@ -365,7 +367,7 @@ def assetforge_edit(prompt: str, image_data_url: str | None, af: Path, timeout: 
         images = res.get("images") or ([res["image"]] if res.get("image") else [])
         if not images:
             raise RuntimeError("AssetForge bridge returned no image")
-        return list(images), res.get("text") or ""
+        return list(images), res.get("text") or "", res.get("url") or str(fetch_url or "")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -415,25 +417,34 @@ def gemini_api_edit(prompt: str, image_data_url: str | None, timeout: float | No
 def banana_edit(prompt: str, image_data_url: str | None = None, timeout: float | None = None,
                 new_chat: bool = False, cancel_event=None, proc_hook=None,
                 retries: int = 0, validate=None, model: str | None = None,
-                skill: str | None = None, expect: int = 1) -> dict:
+                skill: str | None = None, expect: int = 1,
+                fetch_url: str | None = None) -> dict:
     mode, af = resolve_mode()
     if mode == "mock":
-        images, text = mock_edit(prompt, bool(image_data_url), expect)
+        if fetch_url:
+            raw = _mock_png()
+            images, text = ["data:image/png;base64," + base64.b64encode(raw).decode("ascii")], "mock latest image"
+        else:
+            images, text = mock_edit(prompt, bool(image_data_url), expect)
+        url = str(fetch_url or "")
     elif mode == "assetforge":
         assert af is not None
-        images, text = assetforge_edit(
+        images, text, url = assetforge_edit(
             prompt, image_data_url, af,
             timeout=(timeout if timeout is not None else 600.0),
             new_chat=new_chat, cancel_event=cancel_event, proc_hook=proc_hook,
             retries=retries, validate=validate, model=model, skill=skill, expect=expect,
+            fetch_url=fetch_url,
         )
     elif mode == "gemini-api":
         image, text = gemini_api_edit(prompt, image_data_url, timeout=timeout)
         images = [image]
+        url = ""
     else:
         raise RuntimeError("No Banana bridge is ready — " + banana_health().get("detail", ""))
     return {"ok": True, "image": images[0], "images": list(images), "text": text,
-            "mode": mode, "model": gemini_model() if mode == "gemini-api" else ""}
+            "url": url, "mode": mode,
+            "model": gemini_model() if mode == "gemini-api" else ""}
 
 
 def resolve_image_path(image: str, base_dir: str | Path | None = None) -> Path:
@@ -529,6 +540,21 @@ def split_part_save(path: str, image_data_url: str, out_dir: str | Path | None =
         except Exception:
             pass
     return {"ok": True, "path": str(target), "bytes": target.stat().st_size}
+
+
+def split_part_refresh(url: str, path: str, out_dir: str | Path | None = None,
+                       timeout: float | None = None) -> dict:
+    """Pull the newest image from the part's Gemini chat and save it over the part."""
+    chat_url = str(url or "").strip()
+    if not chat_url:
+        raise ValueError("Gemini chat URL is required")
+    res = banana_edit("", None, timeout=(timeout or 900.0), fetch_url=chat_url, expect=1)
+    images = res.get("images") or ([res.get("image")] if res.get("image") else [])
+    if not images:
+        raise RuntimeError("Gemini returned no image from that chat")
+    saved = split_part_save(path, images[-1], out_dir)
+    return {"ok": True, "path": saved["path"], "image": images[-1],
+            "url": res.get("url") or chat_url}
 
 
 def _split_request(body: dict) -> dict:
@@ -736,7 +762,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         path = urllib.parse.urlsplit(self.path).path
         if path not in ("/api/banana", "/api/marks/save", "/api/split_by_masks",
-                        "/api/split_cancel", "/api/split_part_save"):
+                        "/api/split_cancel", "/api/split_part_save",
+                        "/api/split_part_refresh"):
             self._json(404, {"ok": False, "error": "unknown route"})
             return
         try:
@@ -766,6 +793,9 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "/api/split_part_save":
                 result = split_part_save(body.get("path"), body.get("image"),
                                          body.get("out_dir"))
+            elif path == "/api/split_part_refresh":
+                result = split_part_refresh(body.get("url"), body.get("path"),
+                                            body.get("out_dir"), body.get("timeout_s"))
             else:
                 result = _split_request(body)
             self._json(200, result)

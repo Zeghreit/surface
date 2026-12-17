@@ -336,6 +336,44 @@ async function main() {
       JSON.stringify(bodies3.map(b => ({ part_ids: b.part_ids, phase: b.phase, follow_up: b.follow_up })).slice(2)));
     check('split UI: Redo keeps both part thumbnails and enables Redo again', await st("document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .thumb img').length === 2 && document.querySelectorAll('#splitPlan .split-part:not(.split-mask) .split-redo').length === 2 && !document.querySelector('#splitPlan .split-part:not(.split-mask) .split-redo').disabled"));
 
+    // Double-click opens the part's Gemini chat; Update reloads the edited image.
+    const refreshDataUrl = 'data:image/png;base64,' + Buffer.from(pngBytes(8, 8, [255, 0, 0])).toString('base64');
+    await st(`(() => {
+      const url = 'https://gemini.google.com/app/mock_chat';
+      window.__origHeadSrc = splitPlanData.parts.find((p) => p.id === 'g1').images_data[0];
+      splitPlanData.gemini_url = url;
+      splitPlanData.parts.forEach((p) => { p.gemini_url = url; });
+      renderSplitPlan(splitPlanData);
+      window.__opened = [];
+      window.__origOpen = window.open;
+      window.open = (u) => { window.__opened.push(String(u)); return {}; };
+      window.__refreshCalls = [];
+      window.__refreshFetch = window.fetch;
+      window.fetch = async function (...args) {
+        const url = String(args[0]);
+        const opts = args[1];
+        if (url.includes('api/split_part_refresh')) {
+          const body = opts && typeof opts.body === 'string' ? JSON.parse(opts.body) : null;
+          window.__refreshCalls.push(body);
+          return new Response(JSON.stringify({ ok: true, image: ${JSON.stringify(refreshDataUrl)}, path: body.path, url: 'https://gemini.google.com/app/mock_chat' }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        return window.__refreshFetch.apply(this, args);
+      };
+      return true;
+    })()`);
+    await st("(() => { const t = document.querySelector('#splitPlan .split-part:not(.split-mask) .thumb'); t.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return true; })()");
+    check('split UI: double-clicking a generated part opens its Gemini chat', await st("window.__opened.length === 1 && window.__opened[0] === 'https://gemini.google.com/app/mock_chat'"), JSON.stringify(await st('window.__opened')));
+    await clickSel('#splitPlan .split-part:not(.split-mask) .split-update');
+    await waitFor(`document.querySelector('#splitPlan .split-part:not(.split-mask) .thumb img').getAttribute('src') === ${JSON.stringify(refreshDataUrl)}`, 15000);
+    await sleep(150);
+    const refreshCalls = await st('window.__refreshCalls');
+    check('split UI: Update asks for the part chat/path and reloads the edited image',
+      refreshCalls.length === 1 && refreshCalls[0].url === 'https://gemini.google.com/app/mock_chat' && String(refreshCalls[0].path).endsWith('_head_02.png') &&
+      await st(`splitPlanData.parts.find((p) => p.id === 'g1').images_data[0] === ${JSON.stringify(refreshDataUrl)}`),
+      JSON.stringify(refreshCalls));
+    await st("(() => { const p = splitPlanData.parts.find((p) => p.id === 'g1'); p.images_data = [window.__origHeadSrc]; renderSplitPlan(splitPlanData); return true; })()");
+    await st("(() => { window.fetch = window.__refreshFetch; window.open = window.__origOpen; return true; })()");
+
     // Minimize keeps generated parts; closing and reopening does not lose them.
     const bodiesBeforeMin = (await st('window.__splitBodies')).length;
     await clickSel('#splitMinimize');

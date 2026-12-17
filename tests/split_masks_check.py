@@ -176,6 +176,21 @@ def main() -> int:
         except Exception:
             bad_edit = True
         check("split_part_save: rejects non-image path", bad_edit)
+        before_refresh = edit_target.read_bytes()
+        old_refresh_env = os.environ.get("SURFACE_BANANA")
+        os.environ["SURFACE_BANANA"] = "mock"
+        try:
+            refreshed = surface_server.split_part_refresh(
+                "https://gemini.google.com/app/mock_chat", str(edit_target))
+        finally:
+            if old_refresh_env is None:
+                os.environ.pop("SURFACE_BANANA", None)
+            else:
+                os.environ["SURFACE_BANANA"] = old_refresh_env
+        check("split_part_refresh: pulls latest image from chat URL and overwrites part",
+              refreshed.get("ok") and refreshed.get("image", "").startswith("data:image/png;base64,") and
+              refreshed.get("url") == "https://gemini.google.com/app/mock_chat" and
+              edit_target.exists() and edit_target.read_bytes() != before_refresh, str(refreshed))
 
         # one-shot turn: one fresh chat + reference upload, all images in one reply
         calls = []

@@ -99,11 +99,15 @@ def main() -> int:
         model = req.get("model") or None
         skill = req.get("skill") or None
         expect = max(1, int(req.get("expect") or 1))
-        res = asyncio.run(gemini.generate(
-            req["prompt"], refs=refs, name="banana", new_chat=new_chat, expect=expect,
-            timeout_ms=(int(timeout_ms) if timeout_ms else None),
-            retries=retries, validate=validate, model=model, skill=skill,
-        ))
+        fetch_url = str(req.get("fetch_url") or "").strip()
+        if fetch_url:
+            res = asyncio.run(gemini.fetch_latest_image(fetch_url, name="banana"))
+        else:
+            res = asyncio.run(gemini.generate(
+                req["prompt"], refs=refs, name="banana", new_chat=new_chat, expect=expect,
+                timeout_ms=(int(timeout_ms) if timeout_ms else None),
+                retries=retries, validate=validate, model=model, skill=skill,
+            ))
         images = res.get("images") or []
         if not images:
             text = (res.get("text") or "").strip()[:600]
@@ -121,6 +125,7 @@ def main() -> int:
             "images": data_urls,
             "text": (res.get("text") or "")[:2000],
             "mode": "assetforge",
+            "url": res.get("url") or fetch_url,
         }
     except Exception as e:  # noqa: BLE001 - report every failure to the server
         result = {"ok": False, "error": f"{type(e).__name__}: {e}"[:2500]}

@@ -2943,6 +2943,7 @@ function renderSplitPlan(data) {
     meta.className = 'meta';
     const bits = [];
     if (p._status === 'generating') bits.push('status: generating…');
+    else if (p._status === 'updating') bits.push('status: updating from Gemini…');
     else if (p._status === 'cancelled') bits.push('status: cancelled');
     else if (p._status === 'error') bits.push('status: error');
     else if (p._status === 'done') bits.push('status: done');
@@ -2983,6 +2984,19 @@ function renderSplitPlan(data) {
         editSplitPart(p.id);
       });
       item.appendChild(edit);
+      const update = document.createElement('button');
+      update.type = 'button';
+      update.className = 'btn tiny split-update';
+      update.dataset.partId = p.id;
+      update.textContent = 'Update';
+      update.title = 'Reload the latest edited image from this part’s Gemini chat';
+      update.disabled = splitBusy;
+      update.addEventListener('click', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        refreshSplitPart(p.id);
+      });
+      item.appendChild(update);
       const redo = document.createElement('button');
       redo.type = 'button';
       redo.className = 'btn tiny split-redo';
@@ -3014,9 +3028,16 @@ function renderSplitPlan(data) {
     if (p.images_data && p.images_data.length) {
       const thumb = document.createElement('div');
       thumb.className = 'thumb';
+      thumb.title = 'Double-click to open the Gemini chat and edit this image';
       const img = document.createElement('img');
       img.src = p.images_data[0];
       img.alt = p.label || 'part';
+      img.draggable = false;
+      thumb.addEventListener('dblclick', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        openPartInGemini(p);
+      });
       thumb.appendChild(img);
       item.appendChild(thumb);
     }
@@ -3243,6 +3264,7 @@ async function runSplitParts(pending, opts = {}) {
     const keep = {
       mask_bbox: part.mask_bbox, mask_pixels: part.mask_pixels,
       mask_ratio: part.mask_ratio, mask_missing: part.mask_missing,
+      gemini_url: part.gemini_url || '',
     };
     Object.assign(part, got, keep);
   };
@@ -3319,6 +3341,7 @@ async function runSplitParts(pending, opts = {}) {
       renderSplitPlan(data);
     } else if (res) {
       data.mask = res.mask || null;
+      data.gemini_url = res.gemini_url || data.gemini_url || '';
       data.maskStatus = res.mask ? 'done' : 'error';
       data.maskError = res.mask ? '' : ((res.errors || []).join(' | ') || 'Color mask generation failed');
       if (res.out_dir) data.out_dir = res.out_dir;
@@ -3340,6 +3363,7 @@ async function runSplitParts(pending, opts = {}) {
         const got = gotById.get(part.id);
         if (got && got.images && got.images.length) {
           keepMaskFields(part, got);
+          part.gemini_url = got.gemini_url || res.gemini_url || part.gemini_url || '';
           part._status = 'done';
           part._error = '';
           if (!hadImages) doneCount++;
@@ -3490,6 +3514,55 @@ async function finishPartEdit(save) {
   updateSplitHostUI();
   requestSplitHostState();
   if (save) toast('Part saved');
+}
+
+function partGeminiUrl(part) {
+  return (part && part.gemini_url) || (splitPlanData && splitPlanData.gemini_url) || '';
+}
+
+function openPartInGemini(part) {
+  const url = partGeminiUrl(part);
+  if (!url) {
+    toast('Gemini chat URL is unknown for this part — regenerate it to enable editing in Gemini');
+    return;
+  }
+  const w = window.open(url, '_blank', 'noopener');
+  if (!w) toast('Popup blocked — allow popups or open the URL manually');
+}
+
+async function refreshSplitPart(partId) {
+  if (splitBusy) return;
+  const data = splitPlanData;
+  const part = data && (data.parts || []).find((p) => p.id === partId);
+  if (!part || !(part.images && part.images.length)) { toast('Generate this part first'); return; }
+  const url = partGeminiUrl(part);
+  if (!url) { toast('Gemini chat URL is unknown for this part — regenerate it first'); return; }
+  part._status = 'updating';
+  part._error = '';
+  renderSplitPlan(data);
+  try {
+    const res = await fetch(bridgeUrl('api/split_part_refresh'), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url, path: part.images[0] })
+    });
+    const j = await res.json().catch(() => null);
+    if (!res.ok || !j || !j.ok || !j.image) {
+      throw new Error((j && j.error) || ('HTTP ' + res.status));
+    }
+    part.images_data = [j.image];
+    if (j.path) { part.images = [j.path]; part.target = j.path; }
+    if (j.url) part.gemini_url = j.url;
+    part._editedAt = Date.now();
+    part._status = 'done';
+    part._error = '';
+    renderSplitPlan(data);
+    toast('Part updated from Gemini');
+  } catch (err) {
+    part._status = 'done';
+    part._error = 'Update failed: ' + (err && err.message ? err.message : err);
+    renderSplitPlan(data);
+    toast('Update failed');
+  }
 }
 
 /* ------------------------------------------------------------- UI helpers --- */

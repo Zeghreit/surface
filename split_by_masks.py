@@ -390,6 +390,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
         "part_timeout_s": part_timeout,
         "cancelled": False, "phase": phase,
         "mask_prompt": mask_prompt, "mask": None,
+        "gemini_url": "",
         "parts": [], "errors": [], "options": options or {}, "model": model,
     }
     if part_ids and not groups:
@@ -462,6 +463,8 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
                             "errors": errors, "mask": mask_result,
                             "cost": {"known": True, "credits": 0, "mode": "cancelled"}})
         return base_result
+    gemini_url = str(res.get("url") or "")
+    base_result["gemini_url"] = gemini_url
     if res.get("mode"):
         modes.add(str(res.get("mode")))
     data_urls = list(res.get("images") or ([res.get("image")] if res.get("image") else []))
@@ -519,6 +522,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
             "id": g["id"], "label": label, "slug": slug, "color": g["color"],
             "points": [list(pt) for pt in g["points"]], "prompt": "", "images": [],
             "bbox": part_bbox, "mask_bbox": target_bbox, "target": str(target),
+            "gemini_url": gemini_url,
         }
         entry = part_entries[idx] if idx < len(part_entries) else None
         if region and region.get("missing"):
@@ -541,6 +545,7 @@ def split_by_masks(image, marks=None, out_dir=None, style_prompt: str = "",
     base_result.update({
         "ok": (not errors) and (not cancelled), "cancelled": cancelled,
         "parts": parts, "errors": errors, "mask": mask_result,
+        "gemini_url": gemini_url,
         "cost": _cost_for(modes, cancelled),
     })
     return base_result
